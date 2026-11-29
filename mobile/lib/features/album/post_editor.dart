@@ -184,12 +184,7 @@ class _PostEditorState extends State<PostEditor> {
               decoration: const InputDecoration(labelText: '共有範囲（必須）'),
               items: [
                 for (final entry in scopes.entries)
-                  if (entry.key != 'parents' || scope == 'parents')
-                    DropdownMenuItem(
-                      value: entry.key,
-                      enabled: entry.key != 'parents',
-                      child: Text(entry.value),
-                    ),
+                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
               ],
               onChanged: locked
                   ? null

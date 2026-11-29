@@ -125,6 +125,28 @@ void main() {
     expect(find.text('2025-01-23'), findsOneWidget);
   });
 
+  testWidgets('parents-only scope is selectable for new and edited posts', (
+    tester,
+  ) async {
+    final api = _PostApi();
+    final scopeField = find.byType(DropdownButtonFormField<String>);
+    for (final post in <AlbumRow?>[
+      null,
+      {'scope': 'all', 'capturedAt': '2025-01-23'},
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PostEditor(api, [], key: ObjectKey(post), post: post),
+        ),
+      );
+      await tester.tap(scopeField);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('両親のみ').last);
+      await tester.pumpAndSettle();
+      expect(tester.state<FormFieldState<String>>(scopeField).value, 'parents');
+    }
+  });
+
   testWidgets(
     'detail shows centered date and scope, with author before each entry',
     (tester) async {
