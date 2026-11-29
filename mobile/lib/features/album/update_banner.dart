@@ -17,6 +17,7 @@ enum AlbumUpdate {
   const AlbumUpdate(this.channel, this.store);
   final String channel;
   final String store;
+  static const _appChannel = MethodChannel('biz.wisemap.family_share/app');
 
   static AlbumUpdate? get current => switch (defaultTargetPlatform) {
     TargetPlatform.android => android,
@@ -28,6 +29,12 @@ enum AlbumUpdate {
   };
 
   Future<int> latestBuild(Uri base) async {
+    if (this == android) {
+      return await _appChannel
+              .invokeMethod<int>('playUpdateBuild')
+              .timeout(const Duration(seconds: 5)) ??
+          0;
+    }
     final response = await http
         .get(
           base
@@ -41,8 +48,7 @@ enum AlbumUpdate {
   }
 
   static Future<int?> installedBuild() =>
-      const MethodChannel('biz.wisemap.family_share/app')
-          .invokeMethod<int>('buildNumber');
+      _appChannel.invokeMethod<int>('buildNumber');
 
   Future<bool> openStore() async {
     try {

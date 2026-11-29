@@ -18,6 +18,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.MediaController
 import android.widget.VideoView
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.install.model.UpdateAvailability
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -46,6 +48,10 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "biz.wisemap.family_share/app")
             .setMethodCallHandler { call, result ->
+                if (call.method == "playUpdateBuild") {
+                    checkPlayUpdate(result)
+                    return@setMethodCallHandler
+                }
                 if (call.method != "buildNumber") {
                     result.notImplemented()
                     return@setMethodCallHandler
@@ -78,6 +84,21 @@ class MainActivity : FlutterActivity() {
                     "save" -> saveMedia(call.argument<ByteArray>("bytes"), call.argument<Boolean>("video") == true, result)
                     else -> result.notImplemented()
                 }
+            }
+    }
+
+    private fun checkPlayUpdate(result: MethodChannel.Result) {
+        AppUpdateManagerFactory.create(this).appUpdateInfo
+            .addOnSuccessListener { info ->
+                val build = if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE) {
+                    info.availableVersionCode()
+                } else {
+                    0
+                }
+                result.success(build)
+            }
+            .addOnFailureListener {
+                result.error("play_update", "Google Play update check failed", null)
             }
     }
 

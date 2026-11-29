@@ -146,7 +146,7 @@ export async function latestStoreBuild(env: Bindings, distribution: string | und
   return buildNumber(manual) ?? 0
 }
 
-export async function syncStoreBuilds(env: Bindings) {
+export async function syncStoreBuilds(env: Bindings, target: 'android' | 'app-store') {
   async function sync(distribution: 'android' | 'app-store', check: () => Promise<number>) {
     const key = snapshotKey(env, distribution)
     if (!key) return
@@ -159,14 +159,14 @@ export async function syncStoreBuilds(env: Bindings) {
       throw error
     }
   }
-  const results = await Promise.allSettled([
-    sync('android', async () => {
+  if (target === 'android') {
+    await sync(target, async () => {
       const access = new GoogleAccess({ email: env.PLAY_UPDATE_CLIENT_EMAIL!, key: env.PLAY_UPDATE_PRIVATE_KEY! },
         'https://www.googleapis.com/auth/androidpublisher')
       return playBuild(env.PLAY_UPDATE_TRACK!, await access.token())
-    }),
-    sync('app-store', async () => appleBuild(await appleToken(env))),
-  ])
-  if (results.some(result => result.status === 'rejected')) throw new Error('Store synchronization incomplete')
+    })
+  } else {
+    await sync(target, async () => appleBuild(await appleToken(env)))
+  }
 }
 

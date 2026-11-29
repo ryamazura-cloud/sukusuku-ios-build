@@ -59,12 +59,22 @@ test('automatic snapshots replace manual values and survive a failed synchroniza
   const key = 'internal/store-updates/play-internal.json'
   assert.equal(await latestStoreBuild(env, 'android'), 0)
   objects.set(key, JSON.stringify({ build: 7, checkedAt: Date.now() }))
-  await assert.rejects(syncStoreBuilds(env), /Store synchronization incomplete/)
+  await syncStoreBuilds(env, 'app-store')
+  await assert.rejects(syncStoreBuilds(env, 'android'))
   assert.equal(await latestStoreBuild(env, 'android'), 7)
   assert.equal(await latestStoreBuild(env, 'app-store'), 8)
   assert.equal(await latestStoreBuild(env, 'testflight'), 12)
   objects.set(key, JSON.stringify({ build: 7, checkedAt: Date.now() - 49 * 3600_000 }))
   assert.equal(await latestStoreBuild(env, 'android'), 0)
+})
+
+test('legacy Android sync does not call the App Store', async () => {
+  const env = {
+    ASC_UPDATE_ISSUER_ID: 'test-issuer', ASC_UPDATE_KEY_ID: 'test-key',
+    ASC_UPDATE_PRIVATE_KEY: 'invalid-key',
+  } as Bindings
+  await syncStoreBuilds(env, 'android')
+  await assert.rejects(syncStoreBuilds(env, 'app-store'))
 })
 
 

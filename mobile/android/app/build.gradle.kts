@@ -62,6 +62,11 @@ kotlin {
 
 dependencies {
     implementation("androidx.exifinterface:exifinterface:1.4.1")
+    implementation("com.google.android.play:app-update:2.1.0")
+    constraints {
+        implementation("com.google.android.gms:play-services-tasks:18.4.0")
+        implementation("com.google.android.gms:play-services-basement:18.9.0")
+    }
 }
 
 flutter {

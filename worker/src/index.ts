@@ -28,5 +28,8 @@ const app = createApp({
 
 export default {
   fetch: app.fetch,
-  scheduled: (_controller, env) => syncStoreBuilds(env),
+  scheduled: (controller, env) => {
+    if (controller.cron === '*/5 * * * *') return syncStoreBuilds(env, 'app-store')
+    if (controller.cron === '*/30 * * * *') return syncStoreBuilds(env, 'android')
+  },
 } satisfies ExportedHandler<Bindings>
