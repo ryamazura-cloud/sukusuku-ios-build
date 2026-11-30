@@ -29,6 +29,7 @@ jobs:
       run:
         working-directory: mobile
     env:
+      IOS_VERSION: '1.1'
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       BUILD_NUMBER: ${{ inputs.build_number }}
     steps:
@@ -137,7 +138,7 @@ jobs:
       - name: Build and verify signed IPA
         run: |
           set -euo pipefail
-          flutter build ipa --release --no-pub --build-number "$BUILD_NUMBER" \
+          flutter build ipa --release --no-pub --build-name "$IOS_VERSION" --build-number "$BUILD_NUMBER" \
             --dart-define=APP_DISTRIBUTION=testflight \
             --dart-define-from-file="$RUNNER_TEMP/family-ios-dev.json" \
             --export-options-plist="$RUNNER_TEMP/family-export.plist"
@@ -158,6 +159,7 @@ jobs:
             exit 1
           fi
           [[ "$(plutil -extract CFBundleIdentifier raw -o - "${bundles[0]}/Info.plist")" == biz.wisemap.familyShare ]]
+          [[ "$(plutil -extract CFBundleShortVersionString raw -o - "${bundles[0]}/Info.plist")" == "$IOS_VERSION" ]]
           [[ "$(plutil -extract CFBundleVersion raw -o - "${bundles[0]}/Info.plist")" == "$BUILD_NUMBER" ]]
           [[ "$(plutil -extract FirebaseMessagingInstallationIdEnabled raw -o - "${bundles[0]}/Info.plist")" == true ]]
           [[ -n "$(plutil -extract NSCameraUsageDescription raw -o - "${bundles[0]}/Info.plist")" ]]
@@ -183,7 +185,7 @@ jobs:
           ipas=(build/ios/ipa/*.ipa)
           [[ "${#ipas[@]}" -eq 1 ]]
           xcrun altool --upload-app --type ios --file "${ipas[0]}" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
-          echo "Build $BUILD_NUMBER uploaded. Check TestFlight after Apple processing." >> "$GITHUB_STEP_SUMMARY"
+          echo "Version $IOS_VERSION (build $BUILD_NUMBER) uploaded. Check TestFlight after Apple processing." >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary signing credentials
         if: always()
         env:
