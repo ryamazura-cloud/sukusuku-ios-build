@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:video_compress/video_compress.dart';
 
+import '../../app/scrapbook.dart';
 import 'album_api.dart';
 import 'album_widgets.dart';
 import '../media/compression.dart';
@@ -11,6 +12,8 @@ import 'post_editor.dart';
 import 'post_screen.dart';
 
 enum _PostSource { camera, library }
+
+typedef _AlbumMedia = ({AlbumRow post, AlbumRow item});
 
 class AlbumScreen extends StatefulWidget {
   const AlbumScreen(
@@ -31,6 +34,8 @@ class _AlbumScreenState extends State<AlbumScreen> {
   late Future<(List<AlbumRow>, AlbumRow)> album = load();
   String? child;
   int? year;
+  int? selectedMonth;
+  bool forward = true;
   final more = <AlbumRow>[];
   String? page;
   bool busy = false;
@@ -128,27 +133,73 @@ class _AlbumScreenState extends State<AlbumScreen> {
     );
     if (posted == true && mounted) {
       year = null;
+      selectedMonth = null;
       reload();
     }
   }
 
   Future<void> openPost(
-    String id,
+    List<_AlbumMedia> media,
     List<AlbumRow> children,
-    AlbumRow selected,
+    _AlbumMedia selected,
   ) async {
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => PostScreen(
+        builder: (_) => PostPages(
           widget.api,
-          id,
           children,
-          selectedMediaId: selected['id'] as String,
+          entries: [
+            for (final entry in media)
+              (
+                post: entry.post['id'] as String,
+                media: entry.item['id'] as String,
+              ),
+          ],
+          initial: media.indexOf(selected),
         ),
       ),
     );
     if (changed == true && mounted) reload();
+  }
+
+  String childAge(AlbumRow item) {
+    final age = ageAt(
+      item['birthday'] as String,
+      dateLabel(DateTime.now()),
+      includeZeroYears: true,
+    );
+    return age.isEmpty ? '誕生予定' : age;
+  }
+
+  Future<void> pickChild(List<AlbumRow> children) async {
+    final value = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              title: const Text('すべての子ども'),
+              selected: child == null,
+              onTap: () => Navigator.pop(context, ''),
+            ),
+            for (final item in children)
+              ListTile(
+                leading: ChildAvatar(item['avatar'] as String?, radius: 16),
+                title: Text(item['name'] as String),
+                subtitle: Text(childAge(item)),
+                selected: child == item['id'],
+                onTap: () => Navigator.pop(context, item['id'] as String),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (value == null || !mounted || value == (child ?? '')) return;
+    child = value.isEmpty ? null : value;
+    selectedMonth = null;
+    reload();
   }
 
   @override
@@ -191,11 +242,25 @@ class _AlbumScreenState extends State<AlbumScreen> {
                       posts.any((post) => captured(post)?.year == candidate),
                   orElse: () => DateTime.now().year,
                 ));
-      final months = <int, List<({AlbumRow post, AlbumRow item})>>{};
-      final dated = [
-        for (final post in posts)
-          if (captured(post) case final date?) (post: post, date: date),
-      ]..sort((a, b) => b.date.compareTo(a.date));
+      final months = <int, List<_AlbumMedia>>{};
+      final dated =
+          [
+            for (final post in posts)
+              if (captured(post) case final date?) (post: post, date: date),
+          ]..sort((a, b) {
+            final byCapture = a.date.compareTo(b.date);
+            if (byCapture != 0) return byCapture;
+            final byCreation = (a.post['createdAt'] as String? ?? '').compareTo(
+              b.post['createdAt'] as String? ?? '',
+            );
+            if (byCreation != 0) return byCreation;
+            return (a.post['id'] as String).compareTo(b.post['id'] as String);
+          });
+      final allMedia = <_AlbumMedia>[
+        for (final entry in dated)
+          for (final item in rows(entry.post['media']))
+            (post: entry.post, item: item),
+      ];
       for (final entry in dated) {
         if (entry.date.year != visibleYear) continue;
         final group = months.putIfAbsent(entry.date.month, () => []);
@@ -203,162 +268,217 @@ class _AlbumScreenState extends State<AlbumScreen> {
           group.add((post: entry.post, item: item));
         }
       }
+      final now = DateTime.now();
+      final month =
+          selectedMonth ??
+          months.keys.lastOrNull ??
+          (visibleYear == now.year ? now.month : 12);
+      final photos = months[month] ?? const <_AlbumMedia>[];
+      final selectedChild = children
+          .where((item) => item['id'] == child)
+          .firstOrNull;
       return Scaffold(
-        appBar: AppBar(
-          title: DropdownButtonHideUnderline(
-            child: DropdownButton<int>(
-              value: visibleYear,
-              style: Theme.of(context).textTheme.titleLarge,
-              iconEnabledColor: Colors.white,
-              selectedItemBuilder: (_) => [
-                for (final value in years)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      '$value年',
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                  ),
-              ],
-              items: [
-                for (final value in years)
-                  DropdownMenuItem(value: value, child: Text('$value年')),
-              ],
-              onChanged: (value) => setState(() => year = value),
-            ),
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'アルバムを更新',
-              onPressed: busy ? null : reload,
-              icon: const Icon(Icons.refresh),
-            ),
-          ],
-        ),
         floatingActionButton: widget.api.family.canPost
             ? FloatingActionButton.extended(
+                backgroundColor: scrapbookInk,
+                foregroundColor: Colors.white,
                 onPressed: busy ? null : () => addPost(children),
                 icon: const Icon(Icons.add),
                 label: const Text('追加'),
               )
             : null,
-        body: CustomScrollView(
-          slivers: [
-            if (widget.updateBanner case final banner?)
-              SliverToBoxAdapter(child: banner),
-            if (children.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                sliver: SliverToBoxAdapter(
-                  child: Wrap(
-                    spacing: 8,
-                    children: [
-                      ChoiceChip(
-                        selectedColor: const Color(0xFFF0E3D3),
-                        label: const Text('すべて'),
-                        selected: child == null,
-                        onSelected: busy
-                            ? null
-                            : (_) {
-                                child = null;
-                                reload();
-                              },
-                      ),
-                      for (final item in children)
-                        ChoiceChip(
-                          selectedColor: const Color(0xFFF0E3D3),
-                          showCheckmark: false,
-                          avatar: ChildAvatar(
-                            item['avatar'] as String?,
-                            radius: 12,
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 9, 4, 3),
+              child: Row(
+                children: [
+                  Transform.rotate(
+                    angle: -.055,
+                    child: ColoredBox(
+                      color: scrapbookTape,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<int>(
+                            value: visibleYear,
+                            style: const TextStyle(
+                              color: scrapbookInk,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            items: [
+                              for (final value in years)
+                                DropdownMenuItem(
+                                  value: value,
+                                  child: Text('$value年'),
+                                ),
+                            ],
+                            onChanged: (value) => setState(() {
+                              year = value;
+                              selectedMonth = null;
+                            }),
                           ),
-                          label: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                item['name'] as String,
-                                maxLines: 1,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (children.isNotEmpty)
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: busy ? null : () => pickChild(children),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 7),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (selectedChild != null) ...[
+                              ChildAvatar(
+                                selectedChild['avatar'] as String?,
+                                radius: 12,
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            Flexible(
+                              child: Text(
+                                selectedChild == null
+                                    ? 'すべての子ども'
+                                    : '${selectedChild['name']}  ${childAge(selectedChild)}',
+                                maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              Text(switch (ageAt(
-                                item['birthday'] as String,
-                                dateLabel(DateTime.now()),
-                                includeZeroYears: true,
-                              )) {
-                                '' => '誕生予定',
-                                final age => age,
-                              }, style: Theme.of(context).textTheme.labelSmall),
-                            ],
-                          ),
-                          selected: child == item['id'],
-                          onSelected: busy
-                              ? null
-                              : (_) {
-                                  child = item['id'] as String;
-                                  reload();
-                                },
+                            ),
+                            const Icon(Icons.expand_more, size: 16),
+                          ],
                         ),
+                      ),
+                    )
+                  else
+                    const Spacer(),
+                  IconButton(
+                    tooltip: 'アルバムを更新',
+                    onPressed: busy ? null : reload,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ],
+              ),
+            ),
+            if (widget.updateBanner case final banner?) banner,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(9, 6, 8, 0),
+              child: DefaultTabController(
+                key: ValueKey(visibleYear),
+                length: 12,
+                initialIndex: month - 1,
+                child: TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  dividerColor: scrapbookEdge,
+                  indicatorColor: Colors.transparent,
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                  onTap: (index) {
+                    final value = index + 1;
+                    if (value == month) return;
+                    setState(() {
+                      forward = value > month;
+                      selectedMonth = value;
+                    });
+                  },
+                  tabs: [
+                    for (var value = 1; value <= 12; value++)
+                      Tab(
+                        height: 42,
+                        child: Container(
+                          alignment: Alignment.center,
+                          width: 54,
+                          decoration: BoxDecoration(
+                            color: value == month
+                                ? scrapbookInk
+                                : scrapbookTape,
+                            border: Border.all(color: scrapbookEdge),
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(6),
+                            ),
+                          ),
+                          child: Text(
+                            '$value月',
+                            style: TextStyle(
+                              color: value == month
+                                  ? Colors.white
+                                  : scrapbookInk,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: PaperTurn(
+                forward: forward,
+                child: ColoredBox(
+                  key: ValueKey((visibleYear, month)),
+                  color: scrapbookPaper,
+                  child: CustomScrollView(
+                    slivers: [
+                      if (photos.isEmpty)
+                        const SliverToBoxAdapter(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Center(child: Text('この月の投稿はまだありません。')),
+                          ),
+                        ),
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                        sliver: SliverGrid.builder(
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 175,
+                                crossAxisSpacing: 9,
+                                mainAxisSpacing: 9,
+                                childAspectRatio: .91,
+                              ),
+                          itemCount: photos.length,
+                          itemBuilder: (context, index) {
+                            final entry = photos[index];
+                            final id = entry.post['id'] as String;
+                            final date = captured(entry.post);
+                            return _MediaTile(
+                              key: ValueKey((id, entry.item['id'])),
+                              api: widget.api,
+                              postId: id,
+                              item: entry.item,
+                              date: date == null
+                                  ? ''
+                                  : '${date.month}月${date.day}日',
+                              details: () =>
+                                  openPost(allMedia, children, entry),
+                            );
+                          },
+                        ),
+                      ),
+                      if (next.isNotEmpty)
+                        SliverPadding(
+                          padding: const EdgeInsets.all(16),
+                          sliver: SliverToBoxAdapter(
+                            child: OutlinedButton(
+                              onPressed: busy ? null : () => loadMore(next),
+                              child: const Text('さらに読み込む'),
+                            ),
+                          ),
+                        ),
+                      if (busy)
+                        const SliverToBoxAdapter(
+                          child: LinearProgressIndicator(),
+                        ),
+                      const SliverToBoxAdapter(child: SizedBox(height: 72)),
                     ],
                   ),
                 ),
               ),
-            if (months.isEmpty && next.isEmpty)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: Text('表示できる投稿はまだありません。')),
-              ),
-            for (final month in months.entries) ...[
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                sliver: SliverToBoxAdapter(
-                  child: Text(
-                    '${month.key}月',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                sliver: SliverGrid.builder(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 150,
-                    crossAxisSpacing: 5,
-                    mainAxisSpacing: 5,
-                  ),
-                  itemCount: month.value.length,
-                  itemBuilder: (context, index) {
-                    final entry = month.value[index];
-                    final id = entry.post['id'] as String;
-                    return _MediaTile(
-                      key: ValueKey((id, entry.item['id'])),
-                      api: widget.api,
-                      postId: id,
-                      item: entry.item,
-                      details: () => openPost(id, children, entry.item),
-                    );
-                  },
-                ),
-              ),
-            ],
-            if (next.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.all(16),
-                sliver: SliverToBoxAdapter(
-                  child: OutlinedButton(
-                    onPressed: busy
-                        ? null
-                        : () {
-                            year = visibleYear;
-                            loadMore(next);
-                          },
-                    child: const Text('さらに読み込む'),
-                  ),
-                ),
-              ),
-            if (busy)
-              const SliverToBoxAdapter(child: LinearProgressIndicator()),
-            const SliverToBoxAdapter(child: SizedBox(height: 80)),
+            ),
           ],
         ),
       );
@@ -373,11 +493,13 @@ class _MediaTile extends StatefulWidget {
     required this.postId,
     required this.item,
     required this.details,
+    required this.date,
   });
   final AlbumApi api;
   final String postId;
   final AlbumRow item;
   final VoidCallback details;
+  final String date;
 
   @override
   State<_MediaTile> createState() => _MediaTileState();
@@ -404,47 +526,67 @@ class _MediaTileState extends State<_MediaTile> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          FutureBuilder<Uint8List?>(
-            future: thumbnail,
-            builder: (context, snapshot) {
-              final bytes = snapshot.data;
-              return bytes == null
-                  ? ColoredBox(
-                      color: colors.surfaceContainerHighest,
-                      child: Icon(
-                        video ? Icons.videocam_outlined : Icons.photo_outlined,
-                        color: colors.onSurfaceVariant,
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Color(0xFFFFF6E4),
+        boxShadow: [BoxShadow(color: scrapbookEdge, offset: Offset(1, 2))],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: Column(
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  FutureBuilder<Uint8List?>(
+                    future: thumbnail,
+                    builder: (context, snapshot) {
+                      final bytes = snapshot.data;
+                      return bytes == null
+                          ? ColoredBox(
+                              color: colors.surfaceContainerHighest,
+                              child: Icon(
+                                video
+                                    ? Icons.videocam_outlined
+                                    : Icons.photo_outlined,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            )
+                          : Image.memory(
+                              bytes,
+                              fit: BoxFit.cover,
+                              cacheWidth:
+                                  (150 * MediaQuery.devicePixelRatioOf(context))
+                                      .round(),
+                              excludeFromSemantics: true,
+                            );
+                    },
+                  ),
+                  if (video)
+                    const Center(
+                      child: CircleAvatar(
+                        backgroundColor: Colors.black54,
+                        child: Icon(Icons.play_arrow, color: Colors.white),
                       ),
-                    )
-                  : Image.memory(
-                      bytes,
-                      fit: BoxFit.cover,
-                      cacheWidth: (150 * MediaQuery.devicePixelRatioOf(context))
-                          .round(),
-                      excludeFromSemantics: true,
-                    );
-            },
-          ),
-          if (video)
-            const Center(
-              child: CircleAvatar(
-                backgroundColor: Colors.black54,
-                child: Icon(Icons.play_arrow, color: Colors.white),
+                    ),
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: widget.details,
+                      child: Semantics(label: video ? '動画を開く' : '写真を開く'),
+                    ),
+                  ),
+                ],
               ),
             ),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: widget.details,
-              child: Semantics(label: video ? '動画を開く' : '写真を開く'),
+            Text(
+              widget.date,
+              maxLines: 1,
+              style: const TextStyle(fontSize: 12, color: scrapbookInk),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

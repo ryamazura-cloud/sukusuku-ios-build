@@ -16,6 +16,7 @@ import '../album/settings_screens.dart';
 import '../auth/auth.dart';
 import '../notifications/probe.dart';
 import 'family_api.dart';
+import '../../app/scrapbook.dart';
 import 'member_avatar.dart';
 import 'family_screen.dart';
 import 'welcome_screen.dart';
@@ -419,52 +420,48 @@ class _AlbumTabsState extends State<_AlbumTabs> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: IndexedStack(
-      index: tab,
-      children: [
-        AlbumScreen(
-          widget.api,
-          active: tab == 0,
-          updateBanner:
-              distribution != null &&
-                  updateBuild > 0 &&
-                  updateBuild != dismissedBuild
-              ? UpdateBanner(
-                  distribution!,
-                  onDismiss: () => setState(() => dismissedBuild = updateBuild),
-                )
-              : null,
-        ),
-        if (tab == 1) NoticesScreen(widget.api) else const SizedBox(),
-        if (openedSettings)
-          FamilyScreen(widget.base, embedded: true, onDeleted: widget.onDeleted)
-        else
-          const SizedBox(),
-      ],
-    ),
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: tab,
-      onDestinationSelected: (value) => setState(() {
-        tab = value;
-        if (value == 2) openedSettings = true;
-      }),
-      destinations: const [
-        NavigationDestination(
-          icon: Icon(Icons.photo_library_outlined),
-          selectedIcon: Icon(Icons.photo_library),
-          label: 'アルバム',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.notifications_none_outlined),
-          selectedIcon: Icon(Icons.notifications),
-          label: 'お知らせ',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.settings_outlined),
-          selectedIcon: Icon(Icons.settings),
-          label: '設定',
-        ),
-      ],
+    body: Scrapbook(
+      child: Column(
+        children: [
+          Expanded(
+            child: IndexedStack(
+              index: tab,
+              children: [
+                AlbumScreen(
+                  widget.api,
+                  active: tab == 0,
+                  updateBanner:
+                      distribution != null &&
+                          updateBuild > 0 &&
+                          updateBuild != dismissedBuild
+                      ? UpdateBanner(
+                          distribution!,
+                          onDismiss: () =>
+                              setState(() => dismissedBuild = updateBuild),
+                        )
+                      : null,
+                ),
+                if (tab == 1) NoticesScreen(widget.api) else const SizedBox(),
+                if (openedSettings)
+                  FamilyScreen(
+                    widget.base,
+                    embedded: true,
+                    onDeleted: widget.onDeleted,
+                  )
+                else
+                  const SizedBox(),
+              ],
+            ),
+          ),
+          AlbumStickyNavigation(
+            selected: tab,
+            onSelect: (value) => setState(() {
+              tab = value;
+              if (value == 2) openedSettings = true;
+            }),
+          ),
+        ],
+      ),
     ),
   );
 }

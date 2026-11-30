@@ -21,7 +21,7 @@ void main() {
 
     await tester.tap(find.text('アルバムを作る'));
     expect(created, 1);
-    await tester.tap(find.text('招待リンクから参加'));
+    await tester.tap(find.text('アルバムに参加'));
     await tester.pumpAndSettle();
     expect(find.textContaining('招待リンクをもう一度開いてください'), findsOneWidget);
     expect(find.byType(TextFormField), findsNothing);
@@ -33,7 +33,7 @@ void main() {
     tester.view.physicalSize = const Size(320, 480);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    final invite = find.text('招待リンクから参加');
+    final invite = find.text('アルバムに参加');
     await tester.ensureVisible(invite);
     await tester.pumpAndSettle();
     await tester.tap(invite);

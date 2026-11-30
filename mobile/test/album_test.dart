@@ -5,6 +5,7 @@ import 'package:family_share/features/album/album_api.dart';
 import 'package:family_share/features/album/album_screen.dart';
 import 'package:family_share/features/album/album_widgets.dart';
 import 'package:family_share/features/album/update_banner.dart';
+import 'package:family_share/features/album/post_screen.dart';
 import 'package:family_share/features/family/family_api.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,6 +55,39 @@ class _Album extends AlbumApi {
         };
 }
 
+class _ChronologicalAlbum extends _Album {
+  _ChronologicalAlbum() : super('grandparent');
+
+  static const dates = {
+    'later': '2022-12-29',
+    'next-year': '2023-01-01',
+    'early': '2022-12-01',
+    'middle': '2022-12-05',
+  };
+
+  AlbumRow post(String id) => {
+    'id': id,
+    'capturedAt': dates[id],
+    'scope': 'all',
+    'author': '家族',
+    'body': '',
+    'childIds': [],
+    'media': [
+      {'id': id, 'type': 'image/jpeg'},
+    ],
+  };
+
+  @override
+  Future<AlbumRow> get(String endpoint, {Map<String, String>? query}) async {
+    if (endpoint == 'children') return {'children': []};
+    if (endpoint == 'posts') {
+      return {'posts': dates.keys.map(post).toList(), 'next': ''};
+    }
+    if (endpoint.endsWith('/discussion')) return {'next': ''};
+    return post(endpoint.split('/').last);
+  }
+}
+
 void main() {
   test('age uses completed calendar months, including the end of February', () {
     expect(ageAt('2024-01-31', '2024-02-28'), '0か月');
@@ -83,7 +117,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('追加'), findsNothing);
-    expect(find.text('表示できる投稿はまだありません。'), findsOneWidget);
+    expect(find.text('この月の投稿はまだありません。'), findsOneWidget);
   });
 
   testWidgets('update banner is at the top of the album and can be dismissed', (
@@ -121,14 +155,61 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('11月'), findsOneWidget);
-    expect(tester.widget<Text>(find.text('2022年')).style?.color, Colors.white);
+
+    expect(find.text('2022年'), findsOneWidget);
     expect(find.byIcon(Icons.play_arrow), findsNothing);
+    await tester.tap(find.text('10月'));
+    await tester.pumpAndSettle();
+    expect(find.text('この月の投稿はまだありません。'), findsOneWidget);
+    await tester.tap(find.text('11月'));
+    await tester.pumpAndSettle();
+    expect(find.text('11月1日'), findsOneWidget);
     await tester.tap(find.byType(DropdownButton<int>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('2021年').last);
     await tester.pumpAndSettle();
     expect(find.text('7月'), findsOneWidget);
-    expect(find.text('11月'), findsNothing);
+    expect(find.text('11月1日'), findsNothing);
     expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+  });
+
+  testWidgets('album and next-page fold follow the same chronological order', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(home: AlbumScreen(_ChronologicalAlbum())),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButton<int>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2022年').last);
+    await tester.pumpAndSettle();
+
+    final labels = [
+      for (final day in [1, 5, 29]) find.text('12月${day}日'),
+    ];
+    final positions = labels.map(tester.getTopLeft).toList();
+    for (var i = 1; i < positions.length; i++) {
+      final previous = positions[i - 1];
+      final current = positions[i];
+      expect(
+        current.dy > previous.dy ||
+            current.dy == previous.dy && current.dx > previous.dx,
+        isTrue,
+      );
+    }
+    await tester.tapAt(tester.getCenter(labels.first) - const Offset(0, 48));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    final screen = find.byType(PostScreen);
+    expect(tester.widget<PostScreen>(screen).id, 'early');
+
+    for (final id in ['middle', 'later', 'next-year']) {
+      await tester.tap(find.bySemanticsLabel('次の写真'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(tester.widget<PostScreen>(screen).id, id);
+    }
+    expect(find.bySemanticsLabel('次の写真'), findsNothing);
   });
 }

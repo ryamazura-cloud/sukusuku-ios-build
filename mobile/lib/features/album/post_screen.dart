@@ -1,10 +1,93 @@
 import 'package:flutter/material.dart';
 
+import '../../app/scrapbook.dart';
 import '../family/member_avatar.dart';
 import 'album_api.dart';
 import 'album_widgets.dart';
 import 'media_viewer.dart';
 import 'post_editor.dart';
+
+class PostPages extends StatefulWidget {
+  const PostPages(
+    this.api,
+    this.children, {
+    super.key,
+    required this.entries,
+    required this.initial,
+  });
+
+  final AlbumApi api;
+  final List<AlbumRow> children;
+  final List<({String post, String media})> entries;
+  final int initial;
+
+  @override
+  State<PostPages> createState() => _PostPagesState();
+}
+
+class _PostPagesState extends State<PostPages> {
+  late int current = widget.initial;
+  bool forward = true;
+  bool changed = false;
+  final pointers = <int>{};
+  Offset? swipeStart;
+  bool zoomed = false;
+
+  void turn(int step) {
+    final target = current + step;
+    if (target < 0 || target >= widget.entries.length) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      forward = step > 0;
+      current = target;
+      zoomed = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.entries[current];
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (event) {
+        pointers.add(event.pointer);
+        swipeStart = pointers.length == 1 && !zoomed ? event.position : null;
+      },
+      onPointerCancel: (event) {
+        pointers.remove(event.pointer);
+        swipeStart = null;
+      },
+      onPointerUp: (event) {
+        pointers.remove(event.pointer);
+        final start = swipeStart;
+        swipeStart = null;
+        if (start == null || zoomed || pointers.isNotEmpty) return;
+        final delta = event.position - start;
+        if (delta.dx.abs() >= 48 && delta.dx.abs() > delta.dy.abs() * 1.4) {
+          turn(delta.dx < 0 ? 1 : -1);
+        }
+      },
+      child: PaperTurn(
+        forward: forward,
+        child: PostScreen(
+          widget.api,
+          entry.post,
+          widget.children,
+          key: ValueKey((current, entry)),
+          selectedMediaId: entry.media,
+          onNextPage: current + 1 < widget.entries.length
+              ? () => turn(1)
+              : null,
+          onZoomChanged: (value) {
+            if (widget.entries[current] == entry) zoomed = value;
+          },
+          onChanged: () => changed = true,
+          onBack: () => Navigator.pop(context, changed),
+        ),
+      ),
+    );
+  }
+}
 
 class PostScreen extends StatefulWidget {
   const PostScreen(
@@ -13,11 +96,19 @@ class PostScreen extends StatefulWidget {
     this.children, {
     super.key,
     this.selectedMediaId,
+    this.onChanged,
+    this.onBack,
+    this.onNextPage,
+    this.onZoomChanged,
   });
   final AlbumApi api;
   final String id;
   final List<AlbumRow> children;
   final String? selectedMediaId;
+  final VoidCallback? onChanged;
+  final VoidCallback? onBack;
+  final VoidCallback? onNextPage;
+  final ValueChanged<bool>? onZoomChanged;
 
   static Future<void> openFromNotice(
     BuildContext context,
@@ -37,8 +128,6 @@ class PostScreen extends StatefulWidget {
 }
 
 class _PostScreenState extends State<PostScreen> {
-  static const _background = Color(0xFFFFFCF6);
-
   late Future<AlbumRow> postData = widget.api.get(endpoint);
   late Future<AlbumRow> discussionData = loadDiscussion();
   final more = <AlbumRow>[];
@@ -149,7 +238,6 @@ class _PostScreenState extends State<PostScreen> {
               children: [
                 for (final entry in reactions.entries)
                   InkWell(
-                    borderRadius: BorderRadius.circular(20),
                     onTap: () => Navigator.pop(context, entry.key),
                     child: Center(
                       child: FittedBox(
@@ -317,335 +405,412 @@ class _PostScreenState extends State<PostScreen> {
     ],
   );
 
-  Widget postContent({
-    required Widget header,
-    required String text,
-    Widget? extra,
-  }) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          header,
-          if (text.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              text,
-              style: theme.textTheme.bodyLarge?.copyWith(height: 1.45),
-            ),
-          ],
-          if (extra != null) extra,
-        ],
-      ),
-    );
-  }
-
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: _background,
-    appBar: AppBar(
-      centerTitle: true,
-      toolbarHeight: 68,
-      title: FutureBuilder(
-        future: postData,
-        builder: (context, snapshot) {
-          final post = snapshot.data;
-          if (post == null) return const Text('投稿');
-          final day = DateTime.tryParse(post['capturedAt'] as String? ?? '');
-          final title = day == null
-              ? '投稿'
-              : '${day.year}年${day.month}月${day.day}日';
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(title),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.lock_outline, size: 14),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      scopes[post['scope']] ?? '',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          );
-        },
-      ),
-      leading: BackButton(onPressed: () => Navigator.pop(context, changed)),
-    ),
-    body: FutureBuilder<AlbumRow>(
-      future: discussionData,
-      builder: (context, discussionSnapshot) => FutureBuilder<AlbumRow>(
-        future: postData,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done &&
-              !snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(child: Text(errorLabel(snapshot.error)));
-          }
-          final post = snapshot.data!;
-          final discussion = discussionSnapshot.data ?? {};
-          final counts = discussion['reactions'] as AlbumRow? ?? {};
-          final own = discussion['own'] as List? ?? [];
-          final next = page ?? discussion['next'] as String? ?? '';
-          final comments =
-              {
-                for (final item in [...more, ...rows(discussion['comments'])])
-                  item['id']: item,
-              }.values.toList()..sort((a, b) {
-                final order = (a['at'] as String? ?? '').compareTo(
-                  b['at'] as String? ?? '',
-                );
-                return order != 0
-                    ? order
-                    : (a['id'] as String).compareTo(b['id'] as String);
-              });
-          final images = rows(post['media']);
-          final media =
-              images
-                  .where(
-                    (item) =>
-                        item['id'] == (selected ?? widget.selectedMediaId),
-                  )
-                  .firstOrNull ??
-              images.firstOrNull;
-          final mediaIndex = images.indexWhere(
-            (item) => item['id'] == media?['id'],
-          );
-          final path = widget.api;
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
-            children: [
-              if (media != null)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: SizedBox(
-                    height: (MediaQuery.sizeOf(context).width * .96)
-                        .clamp(240.0, 530.0)
-                        .toDouble(),
-                    child: MediaViewer(
-                      path,
-                      widget.id,
-                      media,
-                      key: ValueKey(media['id']),
-                      inline: true,
-                    ),
-                  ),
-                ),
-              if (images.length > 1)
+  Widget build(BuildContext context) => Scrapbook(
+    onNextPage: widget.onNextPage,
+    child: Scaffold(
+      backgroundColor: scrapbookPaper,
+      appBar: AppBar(
+        centerTitle: true,
+        actions: [if (widget.onNextPage != null) const SizedBox(width: 46)],
+        toolbarHeight: 68,
+        title: FutureBuilder(
+          future: postData,
+          builder: (context, snapshot) {
+            final post = snapshot.data;
+            if (post == null) return const Text('投稿');
+            final day = DateTime.tryParse(post['capturedAt'] as String? ?? '');
+            final title = day == null
+                ? '投稿'
+                : '${day.year}年${day.month}月${day.day}日';
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      tooltip: '前のメディア',
-                      onPressed: mediaIndex > 0
-                          ? () => setState(
-                              () => selected =
-                                  images[mediaIndex - 1]['id'] as String,
-                            )
-                          : null,
-                      icon: const Icon(Icons.chevron_left),
-                    ),
-                    Text('${mediaIndex + 1} / ${images.length}'),
-                    IconButton(
-                      tooltip: '次のメディア',
-                      onPressed: mediaIndex + 1 < images.length
-                          ? () => setState(
-                              () => selected =
-                                  images[mediaIndex + 1]['id'] as String,
-                            )
-                          : null,
-                      icon: const Icon(Icons.chevron_right),
-                    ),
-                  ],
-                ),
-              const SizedBox(height: 12),
-              postContent(
-                header: authorLine(
-                  post['author'] as String,
-                  post['createdAt'],
-                  post['avatar'] as String?,
-                ),
-                text: post['body'] as String,
-                extra: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final child in widget.children)
-                      if ((post['childIds'] as List).contains(child['id']))
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            '${child['name']}  ${ageAt(child['birthday'] as String, post['capturedAt'] as String)}',
-                          ),
-                        ),
-                  ],
-                ),
-              ),
-              if (post['mine'] == true || post['canDelete'] == true)
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    if (post['mine'] == true)
-                      OutlinedButton(
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                final saved = await Navigator.push<bool>(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => PostEditor(
-                                      path,
-                                      widget.children,
-                                      post: post,
-                                    ),
-                                  ),
-                                );
-                                if (saved == true && mounted) {
-                                  setState(() {
-                                    changed = true;
-                                    postData = widget.api.get(endpoint);
-                                  });
-                                }
-                              },
-                        child: const Text('編集'),
+                    const Icon(Icons.lock_outline, size: 14),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        scopes[post['scope']] ?? '',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13),
                       ),
-                    if (post['canDelete'] == true)
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () async {
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+        leading: BackButton(
+          onPressed: widget.onBack ?? () => Navigator.pop(context, changed),
+        ),
+      ),
+      body: FutureBuilder<AlbumRow>(
+        future: discussionData,
+        builder: (context, discussionSnapshot) => FutureBuilder<AlbumRow>(
+          future: postData,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done &&
+                !snapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Center(child: Text(errorLabel(snapshot.error)));
+            }
+            final post = snapshot.data!;
+            final discussion = discussionSnapshot.data ?? {};
+            final counts = discussion['reactions'] as AlbumRow? ?? {};
+            final own = discussion['own'] as List? ?? [];
+            final next = page ?? discussion['next'] as String? ?? '';
+            final comments =
+                {
+                  for (final item in [...more, ...rows(discussion['comments'])])
+                    item['id']: item,
+                }.values.toList()..sort((a, b) {
+                  final order = (a['at'] as String? ?? '').compareTo(
+                    b['at'] as String? ?? '',
+                  );
+                  return order != 0
+                      ? order
+                      : (a['id'] as String).compareTo(b['id'] as String);
+                });
+            final images = rows(post['media']);
+            final media =
+                images
+                    .where(
+                      (item) =>
+                          item['id'] == (selected ?? widget.selectedMediaId),
+                    )
+                    .firstOrNull ??
+                images.firstOrNull;
+            final mediaIndex = images.indexWhere(
+              (item) => item['id'] == media?['id'],
+            );
+            final path = widget.api;
+            final body = post['body'] as String? ?? '';
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
+              children: [
+                if (media != null || body.isNotEmpty)
+                  Container(
+                    key: const ValueKey('post-photo-frame'),
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 9),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFFFF6E4),
+                      boxShadow: [
+                        BoxShadow(color: scrapbookEdge, offset: Offset(2, 3)),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (media != null)
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              SizedBox(
+                                height: (MediaQuery.sizeOf(context).width * .86)
+                                    .clamp(210.0, 530.0)
+                                    .toDouble(),
+                                child: MediaViewer(
+                                  path,
+                                  widget.id,
+                                  media,
+                                  key: ValueKey(media['id']),
+                                  inline: true,
+                                  onZoomChanged: widget.onZoomChanged,
+                                ),
+                              ),
+                              const Positioned(
+                                left: -3,
+                                top: -4,
+                                child: _PhotoTape(angle: -.22),
+                              ),
+                              const Positioned(
+                                right: -3,
+                                top: -4,
+                                child: _PhotoTape(angle: .22),
+                              ),
+                            ],
+                          ),
+                        if (body.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 8,
+                            ),
+                            child: Text(
+                              body,
+                              style: Theme.of(context).textTheme.bodyLarge
+                                  ?.copyWith(height: 1.45),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (images.length > 1)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      IconButton(
+                        tooltip: '前のメディア',
+                        onPressed: mediaIndex > 0
+                            ? () => setState(
+                                () => selected =
+                                    images[mediaIndex - 1]['id'] as String,
+                              )
+                            : null,
+                        icon: const Icon(Icons.chevron_left),
+                      ),
+                      Text('${mediaIndex + 1} / ${images.length}'),
+                      IconButton(
+                        tooltip: '次のメディア',
+                        onPressed: mediaIndex + 1 < images.length
+                            ? () => setState(
+                                () => selected =
+                                    images[mediaIndex + 1]['id'] as String,
+                              )
+                            : null,
+                        icon: const Icon(Icons.chevron_right),
+                      ),
+                    ],
+                  ),
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+                  child: authorLine(
+                    post['author'] as String,
+                    post['createdAt'],
+                    post['avatar'] as String?,
+                  ),
+                ),
+                for (final child in widget.children)
+                  if ((post['childIds'] as List).contains(child['id']))
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+                      child: Text(
+                        '${child['name']}  ${ageAt(child['birthday'] as String, post['capturedAt'] as String)}',
+                      ),
+                    ),
+                if (post['mine'] == true || post['canDelete'] == true)
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      if (post['mine'] == true)
+                        OutlinedButton(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  final saved = await Navigator.push<bool>(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => PostEditor(
+                                        path,
+                                        widget.children,
+                                        post: post,
+                                      ),
+                                    ),
+                                  );
+                                  if (saved == true && mounted) {
+                                    setState(() {
+                                      changed = true;
+                                      widget.onChanged?.call();
+                                      postData = widget.api.get(endpoint);
+                                    });
+                                  }
+                                },
+                          child: const Text('編集'),
+                        ),
+                      if (post['canDelete'] == true)
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  if (!await confirm(
+                                        context,
+                                        '投稿を削除',
+                                        '写真・動画、コメントも削除されます。',
+                                      ) ||
+                                      !mounted) {
+                                    return;
+                                  }
+                                  await act(() async {
+                                    await path.change(endpoint, 'DELETE');
+                                    if (mounted)
+                                      Navigator.pop(this.context, true);
+                                  }, reload: false);
+                                },
+                          child: const Text('削除'),
+                        ),
+                    ],
+                  ),
+                const Divider(),
+                if (discussionSnapshot.hasError)
+                  TextButton(
+                    onPressed: () =>
+                        setState(() => discussionData = loadDiscussion()),
+                    child: const Text('コメントとリアクションを再読み込み'),
+                  )
+                else if (discussionSnapshot.connectionState !=
+                    ConnectionState.done)
+                  const LinearProgressIndicator(),
+                if (discussionSnapshot.hasData)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: reactionBar(
+                          counts: counts,
+                          own: own,
+                          title: '投稿にリアクション',
+                          onChanged: (kind, enabled) => act(() async {
+                            await path.change(
+                              '$endpoint/reactions/$kind',
+                              'PUT',
+                              {'enabled': enabled},
+                            );
+                          }),
+                        ),
+                      ),
+                      const Icon(
+                        Icons.chat_bubble_outline,
+                        size: 17,
+                        color: scrapbookInk,
+                      ),
+                      const SizedBox(width: 5),
+                      Text('コメント ${comments.length}${next.isEmpty ? '' : '+'}'),
+                    ],
+                  ),
+                for (final item in comments)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: commentBubble(
+                      item,
+                      menu: item['mine'] == true || path.family.canInvite
+                          ? PopupMenuButton<String>(
+                              tooltip: 'コメントの操作',
+                              enabled: !busy,
+                              onSelected: (value) async {
+                                if (value == 'edit') {
+                                  await editComment(item);
+                                  return;
+                                }
                                 if (!await confirm(
                                       context,
-                                      '投稿を削除',
-                                      '写真・動画、コメントも削除されます。',
+                                      'コメントを削除',
+                                      'このコメントを削除します。',
                                     ) ||
                                     !mounted) {
                                   return;
                                 }
                                 await act(() async {
-                                  await path.change(endpoint, 'DELETE');
-                                  if (mounted)
-                                    Navigator.pop(this.context, true);
-                                }, reload: false);
+                                  await path.change(
+                                    '$endpoint/comments/${item['id']}',
+                                    'DELETE',
+                                  );
+                                });
                               },
-                        child: const Text('削除'),
-                      ),
-                  ],
-                ),
-              const Divider(),
-              if (discussionSnapshot.hasError)
-                TextButton(
-                  onPressed: () =>
-                      setState(() => discussionData = loadDiscussion()),
-                  child: const Text('コメントとリアクションを再読み込み'),
-                )
-              else if (discussionSnapshot.connectionState !=
-                  ConnectionState.done)
-                const LinearProgressIndicator(),
-              if (discussionSnapshot.hasData)
-                reactionBar(
-                  counts: counts,
-                  own: own,
-                  title: '投稿にリアクション',
-                  onChanged: (kind, enabled) => act(() async {
-                    await path.change('$endpoint/reactions/$kind', 'PUT', {
-                      'enabled': enabled,
-                    });
-                  }),
-                ),
-              for (final item in comments)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: commentBubble(
-                    item,
-                    menu: item['mine'] == true || path.family.canInvite
-                        ? PopupMenuButton<String>(
-                            tooltip: 'コメントの操作',
-                            enabled: !busy,
-                            onSelected: (value) async {
-                              if (value == 'edit') {
-                                await editComment(item);
-                                return;
-                              }
-                              if (!await confirm(
-                                    context,
-                                    'コメントを削除',
-                                    'このコメントを削除します。',
-                                  ) ||
-                                  !mounted) {
-                                return;
-                              }
-                              await act(() async {
-                                await path.change(
-                                  '$endpoint/comments/${item['id']}',
-                                  'DELETE',
-                                );
-                              });
-                            },
-                            itemBuilder: (_) => [
-                              if (item['mine'] == true)
+                              itemBuilder: (_) => [
+                                if (item['mine'] == true)
+                                  const PopupMenuItem(
+                                    value: 'edit',
+                                    child: Text('編集'),
+                                  ),
                                 const PopupMenuItem(
-                                  value: 'edit',
-                                  child: Text('編集'),
+                                  value: 'delete',
+                                  child: Text('削除'),
                                 ),
-                              const PopupMenuItem(
-                                value: 'delete',
-                                child: Text('削除'),
-                              ),
-                            ],
-                          )
-                        : null,
+                              ],
+                            )
+                          : null,
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: commentInput,
+                  enabled: !busy,
+                  maxLength: 800,
+                  minLines: 1,
+                  maxLines: 4,
+                  decoration: InputDecoration(
+                    labelText: 'コメントを入力',
+                    suffixIcon: IconButton(
+                      onPressed: busy ? null : sendComment,
+                      tooltip: 'コメントを送信',
+                      icon: const Icon(Icons.send_outlined),
+                    ),
                   ),
                 ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: commentInput,
-                enabled: !busy,
-                maxLength: 800,
-                minLines: 1,
-                maxLines: 4,
-                decoration: InputDecoration(
-                  labelText: 'コメントを入力',
-                  suffixIcon: IconButton(
-                    onPressed: busy ? null : sendComment,
-                    tooltip: 'コメントを送信',
-                    icon: const Icon(Icons.send_outlined),
+                if (next.isNotEmpty)
+                  OutlinedButton(
+                    onPressed: busy
+                        ? null
+                        : () => act(() async {
+                            final result = await path.get(
+                              '$endpoint/discussion',
+                              query: {'cursor': next},
+                            );
+                            if (mounted) {
+                              setState(() {
+                                more.addAll(rows(result['comments']));
+                                page = result['next'] as String;
+                              });
+                            }
+                          }, reload: false),
+                    child: const Text('以前のコメントを表示'),
                   ),
-                ),
-              ),
-              if (next.isNotEmpty)
-                OutlinedButton(
-                  onPressed: busy
-                      ? null
-                      : () => act(() async {
-                          final result = await path.get(
-                            '$endpoint/discussion',
-                            query: {'cursor': next},
-                          );
-                          if (mounted) {
-                            setState(() {
-                              more.addAll(rows(result['comments']));
-                              page = result['next'] as String;
-                            });
-                          }
-                        }, reload: false),
-                  child: const Text('以前のコメントを表示'),
-                ),
-              if (busy) const LinearProgressIndicator(),
-            ],
-          );
-        },
+                if (busy) const LinearProgressIndicator(),
+              ],
+            );
+          },
+        ),
       ),
     ),
   );
+}
+
+class _PhotoTape extends StatelessWidget {
+  const _PhotoTape({required this.angle});
+  final double angle;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: Transform.rotate(
+      angle: angle,
+      child: const CustomPaint(size: Size(49, 15), painter: _TapeShape()),
+    ),
+  );
+}
+
+class _TapeShape extends CustomPainter {
+  const _TapeShape();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final edge = size.width;
+    final tape = Path()
+      ..moveTo(0, 0)
+      ..lineTo(edge, 0)
+      ..lineTo(edge - 3, 4)
+      ..lineTo(edge, 8)
+      ..lineTo(edge - 2, 11)
+      ..lineTo(edge, size.height)
+      ..lineTo(0, size.height)
+      ..lineTo(3, 10)
+      ..lineTo(0, 6)
+      ..lineTo(2, 3)
+      ..close();
+    canvas.drawPath(tape, Paint()..color = const Color(0xE6C9A676));
+    canvas.drawLine(
+      const Offset(4, 3),
+      Offset(edge - 5, 3),
+      Paint()..color = const Color(0xFFDDBD94),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TapeShape oldDelegate) => false;
 }

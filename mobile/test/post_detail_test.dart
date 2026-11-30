@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:family_share/app/theme.dart';
 import 'package:family_share/features/album/album_api.dart';
@@ -12,11 +13,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _PostApi extends AlbumApi {
-  _PostApi()
+  _PostApi({this.withPhoto = false})
     : super(
         FamilyApi(Uri.https('example.invalid'), () async => null),
         FamilyMembership({'id': 'family', 'name': '家族', 'role': 'parent'}),
       );
+
+  final bool withPhoto;
+
+  static final photoBytes = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAdSURBVDhPY7i0pec/JZgBXYBUPGrAqAGjBgwWAwC59hEuz0I0TwAAAABJRU5ErkJggg==',
+  );
+
+  @override
+  Future<Uint8List> photo(String post, String id) async => photoBytes;
 
   @override
   Future<AlbumRow> get(String endpoint, {Map<String, String>? query}) async =>
@@ -40,7 +50,9 @@ class _PostApi extends AlbumApi {
           'scope': 'all',
           'author': 'ママ',
           'body': '今日のひとこま',
-          'media': <dynamic>[],
+          'media': [
+            if (withPhoto) {'id': '1', 'type': 'image/jpeg'},
+          ],
           'childIds': <dynamic>[],
         };
 }
@@ -57,6 +69,58 @@ class _SavePhotoApi extends _PostApi {
 }
 
 void main() {
+  testWidgets('swipes to adjacent posts in both directions', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PostPages(
+          _PostApi(withPhoto: true),
+          const [],
+          entries: const [
+            (post: 'first', media: '1'),
+            (post: 'second', media: '1'),
+          ],
+          initial: 0,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<PostScreen>(find.byType(PostScreen)).id, 'first');
+    expect(find.bySemanticsLabel('次の写真'), findsOneWidget);
+    final frame = find.byType(PostScreen);
+    await tester.runAsync(() async {
+      await precacheImage(
+        MemoryImage(_PostApi.photoBytes),
+        tester.element(find.byType(InteractiveViewer)),
+      );
+    });
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(InteractiveViewer), const Offset(-260, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 210));
+    final sheet = find.byWidgetPredicate(
+      (widget) => widget is ClipPath && widget.clipper != null,
+      skipOffstage: false,
+    );
+    final size = tester.getSize(sheet.first);
+    final clips = tester.widgetList<ClipPath>(sheet);
+    expect(
+      clips.any((clip) {
+        final path = clip.clipper!.getClip(size);
+        return path.contains(Offset(size.width * .1, size.height * .5)) &&
+            !path.contains(Offset(size.width * .9, size.height * .5));
+      }),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<PostScreen>(frame).id, 'second');
+    expect(find.bySemanticsLabel('次の写真'), findsNothing);
+    await tester.drag(find.byType(InteractiveViewer), const Offset(260, 0));
+    await tester.pumpAndSettle();
+    expect(tester.widget<PostScreen>(frame).id, 'first');
+    await tester.tap(find.bySemanticsLabel('次の写真'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<PostScreen>(frame).id, 'second');
+  });
   testWidgets('download button saves the photo through the platform channel', (
     tester,
   ) async {
@@ -161,14 +225,14 @@ void main() {
       expect(bar.centerTitle, isTrue);
       expect(
         tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
-        const Color(0xFFFFFCF6),
+        const Color(0xFFF7EAD6),
       );
       expect(find.byType(Card), findsNothing);
       expect(
         Theme.of(tester.element(find.byType(AppBar)))
             .appBarTheme
             .backgroundColor,
-        const Color(0xFF794D39),
+        const Color(0xFFF7EAD6),
       );
       expect(
         find.descendant(
@@ -181,10 +245,20 @@ void main() {
         find.descendant(of: find.byType(AppBar), matching: find.text('全員')),
         findsOneWidget,
       );
+      final frame = find.byKey(const ValueKey('post-photo-frame'));
+      expect(
+        find.descendant(of: frame, matching: find.text('今日のひとこま')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: frame, matching: find.text('ママ')),
+        findsNothing,
+      );
       expect(
         tester.getTopLeft(find.text('ママ')).dy,
-        lessThan(tester.getTopLeft(find.text('今日のひとこま')).dy),
+        greaterThan(tester.getTopLeft(find.text('今日のひとこま')).dy),
       );
+      expect(find.text('コメント 1'), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('ばあば')).dy,
         lessThan(tester.getTopLeft(find.text('かわいいね')).dy),

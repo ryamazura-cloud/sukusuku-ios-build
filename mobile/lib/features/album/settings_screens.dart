@@ -1,3 +1,6 @@
+import '../family/member_avatar.dart';
+import '../../app/scrapbook.dart';
+
 import 'dart:convert';
 
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -243,82 +246,112 @@ class _MembersScreenState extends State<MembersScreen> {
     }
   }
 
+  static const _relationships = {
+    'grandfather': 0,
+    'grandmother': 1,
+    'sibling': 2,
+    'other': 3,
+  };
+
+  int memberOrder(AlbumRow member) {
+    final relationship = member['relationship'];
+    if (relationship == 'father') return 0;
+    if (relationship == 'mother') return 1;
+    final offset = _relationships[relationship] ?? 4;
+    return switch (member['side']) {
+      'paternal' => 2 + offset,
+      'maternal' => 7 + offset,
+      _ => 12,
+    };
+  }
+
+  String memberRelationship(AlbumRow member) {
+    final name = relationshipNames[member['relationship']];
+    return switch (member['side']) {
+      'paternal' => 'パパ・${name ?? "間柄未設定"}',
+      'maternal' => 'ママ・${name ?? "間柄未設定"}',
+      _ => name ?? (member['role'] == 'admin' ? '管理者' : '親'),
+    };
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('家族メンバー'),
-      actions: [
-        if (widget.api.family.canInvite)
-          IconButton(
-            tooltip: '家族メンバーを更新',
-            onPressed: busy
-                ? null
-                : () => setState(() => data = widget.api.get('members')),
-            icon: const Icon(Icons.refresh),
-          ),
-      ],
-    ),
-    body: FutureBuilder<AlbumRow>(
-      future: data,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (snapshot.hasError) {
-          return Center(child: Text(errorLabel(snapshot.error)));
-        }
-        return ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            for (final item in rows(snapshot.data?['members']))
-              ListTile(
-                title: Text(
-                  (item['name'] as String).isEmpty
-                      ? '表示名が未設定'
-                      : item['name'] as String,
-                ),
-                subtitle: Text(
-                  relationshipNames[item['relationship']] ??
-                      switch ((item['role'], item['side'])) {
-                        ('admin', _) => '管理者',
-                        ('parent', _) => '親',
-                        ('grandparent', 'paternal') => '父方の祖父母',
-                        _ => '母方の祖父母',
-                      },
-                ),
-                trailing: widget.api.family.canInvite && item['mine'] == false
-                    ? PopupMenuButton<String>(
-                        enabled: !busy,
-                        tooltip: 'メンバーの操作',
-                        onSelected: (action) => action == 'remove'
-                            ? removeMember(item)
-                            : correctRole(
-                                item,
-                                InviteRole.values.byName(action),
-                              ),
-                        itemBuilder: (_) => [
-                          if (item['role'] == 'grandparent')
-                            for (final role in [
-                              InviteRole.paternal,
-                              InviteRole.maternal,
-                            ])
-                              if (item['side'] != role.name)
-                                PopupMenuItem(
-                                  value: role.name,
-                                  child: Text('${role.label}に修正'),
+  Widget build(BuildContext context) => Scrapbook(
+    child: Scaffold(
+      appBar: AppBar(
+        title: const Text('家族メンバー'),
+        actions: [
+          if (widget.api.family.canInvite)
+            IconButton(
+              tooltip: '家族メンバーを更新',
+              onPressed: busy
+                  ? null
+                  : () => setState(() => data = widget.api.get('members')),
+              icon: const Icon(Icons.refresh),
+            ),
+        ],
+      ),
+      body: FutureBuilder<AlbumRow>(
+        future: data,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(child: Text(errorLabel(snapshot.error)));
+          }
+          final members = rows(snapshot.data?['members']).toList()
+            ..sort((a, b) {
+              final order = memberOrder(a).compareTo(memberOrder(b));
+              return order != 0
+                  ? order
+                  : (a['name'] as String).compareTo(b['name'] as String);
+            });
+          return ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              for (final item in members)
+                ListTile(
+                  title: Text(
+                    (item['name'] as String).isEmpty
+                        ? '表示名が未設定'
+                        : item['name'] as String,
+                  ),
+                  leading: MemberAvatar(item['avatar'] as String?),
+                  subtitle: Text(memberRelationship(item)),
+                  trailing: widget.api.family.canInvite && item['mine'] == false
+                      ? PopupMenuButton<String>(
+                          enabled: !busy,
+                          tooltip: 'メンバーの操作',
+                          onSelected: (action) => action == 'remove'
+                              ? removeMember(item)
+                              : correctRole(
+                                  item,
+                                  InviteRole.values.byName(action),
                                 ),
-                          const PopupMenuItem(
-                            value: 'remove',
-                            child: Text('アルバムから退出させる'),
-                          ),
-                        ],
-                      )
-                    : null,
-              ),
-            if (busy) const LinearProgressIndicator(),
-          ],
-        );
-      },
+                          itemBuilder: (_) => [
+                            if (item['role'] == 'grandparent')
+                              for (final role in [
+                                InviteRole.paternal,
+                                InviteRole.maternal,
+                              ])
+                                if (item['side'] != role.name)
+                                  PopupMenuItem(
+                                    value: role.name,
+                                    child: Text('${role.label}に修正'),
+                                  ),
+                            const PopupMenuItem(
+                              value: 'remove',
+                              child: Text('アルバムから退出させる'),
+                            ),
+                          ],
+                        )
+                      : null,
+                ),
+              if (busy) const LinearProgressIndicator(),
+            ],
+          );
+        },
+      ),
     ),
   );
 }
@@ -499,35 +532,38 @@ class _NoticesScreenState extends State<NoticesScreen> {
           children: [
             if (notices.isEmpty && next.isEmpty) const Text('お知らせはまだありません。'),
             for (final notice in notices)
-              ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: Theme.of(context)
-                      .colorScheme
-                      .secondaryContainer,
-                  child: Icon(
-                    _noticeIcon(notice['kind']),
-                    color: Theme.of(context).colorScheme.onSecondaryContainer,
+              Card.outlined(
+                color: const Color(0xFFFFF3DF),
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: Theme.of(context)
+                        .colorScheme
+                        .secondaryContainer,
+                    child: Icon(
+                      _noticeIcon(notice['kind']),
+                      color: Theme.of(context).colorScheme.onSecondaryContainer,
+                    ),
                   ),
+                  title: Text(_noticeTitle(notice)),
+                  subtitle: Text(relativeTime(notice['at'])),
+                  trailing: notice['post'] is String
+                      ? const Icon(Icons.chevron_right)
+                      : null,
+                  onTap: notice['post'] is! String
+                      ? null
+                      : () async {
+                          try {
+                            await PostScreen.openFromNotice(
+                              this.context,
+                              widget.api,
+                              notice['post'] as String,
+                            );
+                            if (mounted) reload();
+                          } catch (failure) {
+                            if (mounted) showFailure(this.context, failure);
+                          }
+                        },
                 ),
-                title: Text(_noticeTitle(notice)),
-                subtitle: Text(relativeTime(notice['at'])),
-                trailing: notice['post'] is String
-                    ? const Icon(Icons.chevron_right)
-                    : null,
-                onTap: notice['post'] is! String
-                    ? null
-                    : () async {
-                        try {
-                          await PostScreen.openFromNotice(
-                            this.context,
-                            widget.api,
-                            notice['post'] as String,
-                          );
-                          if (mounted) reload();
-                        } catch (failure) {
-                          if (mounted) showFailure(this.context, failure);
-                        }
-                      },
               ),
             if (next.isNotEmpty)
               OutlinedButton(

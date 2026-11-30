@@ -138,6 +138,8 @@ test('public invitation landing page does not expose the token or album details'
   const landingHtml = await landing.text()
   assert.doesNotMatch(landingHtml, new RegExp(code))
   assert.match(landingHtml, /招待状/)
+  assert.ok(landingHtml.includes('https://sukusuku.wisemap.biz/privacy-policy/'))
+  assert.ok(landingHtml.includes('https://sukusuku.wisemap.biz/terms/'))
   assert.match(landingHtml, /\/invite-art\/family-collage\.jpg/)
   assert.match(landingHtml, /\/invite-art\/app-icon\.png/)
   const android = await open('/invite/' + code, 'Mozilla/5.0 (Linux; Android 16) Chrome/141 Safari/537.36')
@@ -152,7 +154,7 @@ test('public invitation landing page does not expose the token or album details'
   assert.equal(ios.status, 200)
   assert.equal(ios.headers.get('location'), null)
   const iosHtml = await ios.text()
-  assert.match(iosHtml, /招待リンクをコピー/)
+  assert.doesNotMatch(iosHtml, /招待リンクをコピー/)
   assert.match(iosHtml, /すくすくで開く/)
   assert.doesNotMatch(iosHtml, /Google Play/)
   const storePage = await app.fetch(new Request('https://example.invalid/invite/' + code,
@@ -161,7 +163,7 @@ test('public invitation landing page does not expose the token or album details'
   assert.match(iosHtml, /TestFlightでインストール/)
   assert.doesNotMatch(iosHtml, new RegExp(code))
   const iosEmbedded = await open('/invite/' + code, 'Mozilla/5.0 (iPhone) Line/15.1')
-  assert.match(await iosEmbedded.text(), /招待リンクをコピー/)
+  assert.doesNotMatch(await iosEmbedded.text(), /招待リンクをコピー/)
   const embedded = await open('/invite/' + code, 'Mozilla/5.0 (Linux; Android 16; wv) Line/15.1')
   assert.equal(embedded.status, 200)
   const html = await embedded.text()
@@ -175,17 +177,6 @@ test('public invitation landing page does not expose the token or album details'
     id === 'open-app' ? button : id === 'android-store' ? { href: playLink } : null }
   const runHelper = new Function('document', 'location', 'navigator', await helper.text())
   runHelper(document, { href: 'https://example.invalid/invite/' + code }, {})
-  let click: (() => Promise<void>) | undefined
-  let copied: string | undefined
-  const status = { textContent: '' }
-  const copy = { hidden: true, addEventListener: (_event: string, callback: () => Promise<void>) => { click = callback } }
-  runHelper({ getElementById: (id: string) => id === 'copy-invite' ? copy : id === 'copy-status' ? status : null },
-    { href: 'https://example.invalid/invite/' + code + '?tracking=1' },
-    { clipboard: { writeText: async (value: string) => { copied = value } } })
-  assert.equal(copy.hidden, false)
-  await click!()
-  assert.equal(copied, 'https://example.invalid/invite/' + code)
-  assert.match(status.textContent, /コピーしました/)
   assert.equal(button.hidden, false)
   assert.match(button.href, new RegExp('^intent://example\\.invalid/invite/' + code + '#Intent;scheme=https;package='))
   const iosButton = { hidden: true, href: '' }

@@ -54,20 +54,7 @@ export function registerInviteLinks(app: Hono<AppEnv>) {
   app.get('/invite-open.js', c => c.body(`
 const button = document.getElementById('open-app');
 const iosButton = document.getElementById('open-ios');
-const copy = document.getElementById('copy-invite');
 const link = new URL(location.href);
-if (copy && navigator.clipboard && /^\\/invite\\/[a-f0-9]{32}$/.test(link.pathname) && link.protocol === 'https:') {
-  copy.hidden = false;
-  copy.addEventListener('click', async () => {
-    const status = document.getElementById('copy-status');
-    try {
-      await navigator.clipboard.writeText(link.origin + link.pathname);
-      status.textContent = 'コピーしました。メッセージなどに貼り付け、そのリンクを開いてください。';
-    } catch {
-      status.textContent = 'コピーできませんでした。メッセージに届いた元の招待リンクを長押ししてコピーしてください。';
-    }
-  });
-}
 if (button && /^\\/invite\\/[a-f0-9]{32}$/.test(link.pathname) && link.protocol === 'https:') {
   const fallback = document.getElementById('android-store').href;
   button.href = 'intent://' + link.host + link.pathname +
@@ -98,19 +85,20 @@ if (iosButton && /^\\/invite\\/[a-f0-9]{32}$/.test(link.pathname) && link.protoc
 <title>すくすくへの招待</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#e8d9c5;color:#392920;font:1rem/1.55 system-ui,sans-serif}
-main{max-width:28rem;min-height:100vh;min-height:100svh;margin:auto;padding:24px 24px max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;text-align:center}
+body{margin:0;background:#fff;color:#392920;font:1rem/1.55 system-ui,sans-serif}
+main{position:relative;max-width:28rem;min-height:calc(100svh - 20px);margin:10px auto;padding:24px 22px max(18px,env(safe-area-inset-bottom)) 28px;background:#f7ead6;border:6px solid #977356;border-left-width:17px;border-radius:18px;box-shadow:0 3px 0 #b99775,inset 0 0 0 1px #ccaf8e;display:flex;flex-direction:column;align-items:center;text-align:center}
+main::before{content:"";position:absolute;left:-17px;top:5%;height:90%;width:21px;background:linear-gradient(to bottom,#9b7455 0 4px,transparent 4px 100%) top/100% 14% repeat-y;pointer-events:none}
+.legal{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 16px;font-size:.8rem}
+.legal a{color:#624332}
 .brand{display:flex;align-items:center;justify-content:center;gap:12px;font-size:1.65rem;font-weight:750}
 .brand img{border-radius:12px}
 h1{margin:12px 0 4px;font-size:2rem;letter-spacing:.08em}
 p{margin:0}
-.collage{display:block;width:min(100%,20rem);height:auto;margin:auto 0;box-sizing:content-box;padding:18px 0}
+.collage{display:block;width:min(100%,20rem);height:auto;margin:18px 0;padding:5px;background:#fff6e4;box-shadow:2px 3px #ccaf8e}
 .actions{width:100%;display:grid;gap:9px}
 .button{display:grid;place-items:center;min-height:48px;padding:8px 14px;border:1px solid #825a46;border-radius:26px;background:#784e3b;color:#fff;font-weight:650;text-decoration:none}
 .store{background:#fcf4e7;color:#624332}
-.copy{border:0;background:none;color:#624332;font:inherit;font-size:.875rem;padding:5px;min-height:32px;text-decoration:underline;cursor:pointer}
-.help,#copy-status{color:#624332;font-size:.75rem}
-#copy-status:empty{display:none}
+.help{color:#624332;font-size:.75rem}
 a:focus-visible,button:focus-visible{outline:3px solid #51382a;outline-offset:2px}
 [hidden]{display:none!important}
 </style>
@@ -122,10 +110,9 @@ ${android ? '<a id="open-app" class="button" hidden>すくすくで開く</a>' :
 ${ios ? '<a id="open-ios" class="button" hidden>すくすくで開く</a>' : ''}
 ${!android ? storeLink('ios-store', iosStore, iosStoreLabel) : ''}
 ${!ios ? storeLink('android-store', androidStore, 'Google Playでインストール') : ''}
-<button id="copy-invite" class="copy" type="button" hidden>招待リンクをコピー</button>
-<p id="copy-status" role="status"></p>
 <p class="help">インストール後は、家族から届いた元の招待リンクをもう一度開いてください。アプリが開かないときは、SafariまたはChromeで開いてから「すくすくで開く」を押してください。</p>
 </div>
+<nav class="legal" aria-label="アプリについて"><a href="https://sukusuku.wisemap.biz/privacy-policy/">プライバシーポリシー</a><a href="https://sukusuku.wisemap.biz/terms/">利用規約</a></nav>
 <script src="/invite-open.js" defer></script>
 </main></html>`, 200, privacy)
   })

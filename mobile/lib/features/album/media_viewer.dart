@@ -14,11 +14,13 @@ class MediaViewer extends StatefulWidget {
     this.media, {
     super.key,
     this.inline = false,
+    this.onZoomChanged,
   });
   final AlbumApi api;
   final String post;
   final AlbumRow media;
   final bool inline;
+  final ValueChanged<bool>? onZoomChanged;
 
   @override
   State<MediaViewer> createState() => _MediaViewerState();
@@ -26,6 +28,16 @@ class MediaViewer extends StatefulWidget {
 
 class _MediaViewerState extends State<MediaViewer> {
   static const playback = MethodChannel('biz.wisemap.family_share/video');
+  final transformation = TransformationController();
+  bool zoomed = false;
+
+  void updateZoom() {
+    final value = transformation.value.getMaxScaleOnAxis() > 1.01;
+    if (zoomed == value) return;
+    zoomed = value;
+    widget.onZoomChanged?.call(value);
+  }
+
   File? videoFile;
   bool playing = false;
   Uint8List? preview;
@@ -39,6 +51,7 @@ class _MediaViewerState extends State<MediaViewer> {
   @override
   void initState() {
     super.initState();
+    transformation.addListener(updateZoom);
     load();
   }
 
@@ -130,6 +143,7 @@ class _MediaViewerState extends State<MediaViewer> {
   void dispose() {
     final file = videoFile;
     if (file != null && !playing) unawaited(deleteVideo(file));
+    transformation.dispose();
     super.dispose();
   }
 
@@ -140,6 +154,7 @@ class _MediaViewerState extends State<MediaViewer> {
       child: switch ((preview, file, error)) {
         (_, _, final String failure) => Text(failure),
         (final Uint8List image, _, _) => InteractiveViewer(
+          transformationController: transformation,
           minScale: 1,
           maxScale: 5,
           child: Image.memory(image, fit: BoxFit.contain),
@@ -169,10 +184,13 @@ class _MediaViewerState extends State<MediaViewer> {
           content,
           Align(
             alignment: Alignment.topRight,
-            child: Material(
-              color: Theme.of(context).colorScheme.surfaceContainer,
-              shape: const CircleBorder(),
-              child: saveButton,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 13),
+              child: Material(
+                color: Theme.of(context).colorScheme.surfaceContainer,
+                shape: const CircleBorder(),
+                child: saveButton,
+              ),
             ),
           ),
         ],
