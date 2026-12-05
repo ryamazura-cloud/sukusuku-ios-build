@@ -38,6 +38,9 @@ class _AlbumScreenState extends State<AlbumScreen> {
   bool forward = true;
   final more = <AlbumRow>[];
   String? page;
+  bool loadingMore = false;
+  bool paginationFailed = false;
+  (int, int)? visiblePage;
   bool busy = false;
 
   @override
@@ -62,6 +65,8 @@ class _AlbumScreenState extends State<AlbumScreen> {
   void reload() => setState(() {
     more.clear();
     page = null;
+    loadingMore = false;
+    paginationFailed = false;
     album = load();
   });
 
@@ -70,22 +75,75 @@ class _AlbumScreenState extends State<AlbumScreen> {
       DateTime.tryParse(post['createdAt'] as String? ?? '')?.toLocal();
 
   Future<void> loadMore(String next) async {
-    setState(() => busy = true);
+    if (!widget.active || loadingMore || (page != null && page != next)) return;
+    final requestAlbum = album;
+    setState(() {
+      loadingMore = true;
+      paginationFailed = false;
+    });
     try {
       final result = await widget.api.get(
         'posts',
         query: {'cursor': next, 'child': ?child},
       );
-      if (!mounted) return;
+      if (!mounted || album != requestAlbum) return;
       setState(() {
         more.addAll(rows(result['posts']));
-        page = result['next'] as String;
+        final cursor = result['next'] as String;
+        page = cursor == next ? '' : cursor;
+        loadingMore = false;
       });
-    } catch (failure) {
-      if (mounted) showFailure(context, failure);
-    } finally {
-      if (mounted) setState(() => busy = false);
+    } catch (_) {
+      if (!mounted || album != requestAlbum) return;
+      setState(() {
+        paginationFailed = true;
+        loadingMore = false;
+      });
     }
+  }
+
+  Widget paginationFooter(String next, (int, int) view) {
+    final requestAlbum = album;
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        // The footer enters the viewport's cache shortly before it is visible.
+        if (constraints.remainingCacheExtent > 0 &&
+            widget.active &&
+            !loadingMore &&
+            !paginationFailed) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                album == requestAlbum &&
+                visiblePage == view &&
+                !paginationFailed) {
+              loadMore(next);
+            }
+          });
+        }
+        return SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Center(
+              child: paginationFailed
+                  ? OutlinedButton(
+                      onPressed: () => loadMore(next),
+                      child: const Text('読み込みを再試行'),
+                    )
+                  : SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: loadingMore
+                          ? const CircularProgressIndicator(
+                              strokeWidth: 2,
+                              semanticsLabel: '写真を読み込み中',
+                            )
+                          : null,
+                    ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> addPost(List<AlbumRow> children) async {
@@ -273,6 +331,8 @@ class _AlbumScreenState extends State<AlbumScreen> {
           selectedMonth ??
           months.keys.lastOrNull ??
           (visibleYear == now.year ? now.month : 12);
+      final view = (visibleYear, month);
+      visiblePage = view;
       final photos = months[month] ?? const <_AlbumMedia>[];
       final selectedChild = children
           .where((item) => item['id'] == child)
@@ -419,11 +479,11 @@ class _AlbumScreenState extends State<AlbumScreen> {
               child: PaperTurn(
                 forward: forward,
                 child: ColoredBox(
-                  key: ValueKey((visibleYear, month)),
+                  key: ValueKey(view),
                   color: scrapbookPaper,
                   child: CustomScrollView(
                     slivers: [
-                      if (photos.isEmpty)
+                      if (photos.isEmpty && next.isEmpty)
                         const SliverToBoxAdapter(
                           child: Padding(
                             padding: EdgeInsets.all(24),
@@ -459,16 +519,7 @@ class _AlbumScreenState extends State<AlbumScreen> {
                           },
                         ),
                       ),
-                      if (next.isNotEmpty)
-                        SliverPadding(
-                          padding: const EdgeInsets.all(16),
-                          sliver: SliverToBoxAdapter(
-                            child: OutlinedButton(
-                              onPressed: busy ? null : () => loadMore(next),
-                              child: const Text('さらに読み込む'),
-                            ),
-                          ),
-                        ),
+                      if (next.isNotEmpty) paginationFooter(next, view),
                       if (busy)
                         const SliverToBoxAdapter(
                           child: LinearProgressIndicator(),

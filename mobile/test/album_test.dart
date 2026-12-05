@@ -88,6 +88,60 @@ class _ChronologicalAlbum extends _Album {
   }
 }
 
+class _PagedAlbum extends _Album {
+  _PagedAlbum({this.filtered = false}) : super('grandparent');
+
+  final bool filtered;
+  final calls = <String>[];
+  final pending = Completer<AlbumRow>();
+  bool retry = false;
+
+  static AlbumRow photoPost(int index) => {
+    'id': '$index',
+    'capturedAt': dateLabel(DateTime(2022, 12, index)),
+    'media': [
+      {'id': '$index', 'type': 'image/jpeg'},
+    ],
+  };
+
+  @override
+  Future<AlbumRow> get(String endpoint, {Map<String, String>? query}) async {
+    if (endpoint == 'children') {
+      return {
+        'children': [
+          if (filtered) {'id': 'child', 'name': 'はる', 'birthday': '2022-12-01'},
+        ],
+      };
+    }
+    final cursor = query?['cursor'];
+    if (query?['child'] == 'child') {
+      if (cursor == null)
+        return {
+          'posts': [photoPost(1)],
+          'next': 'filtered',
+        };
+      calls.add(cursor);
+      return {
+        'posts': [photoPost(2)],
+        'next': '',
+      };
+    }
+    if (cursor == null) {
+      return {
+        'posts': [for (var i = 1; i <= 10; i++) photoPost(i)],
+        'next': 'page-2',
+      };
+    }
+    calls.add(cursor);
+    if (retry)
+      return {
+        'posts': [photoPost(11)],
+        'next': '',
+      };
+    return pending.future;
+  }
+}
+
 void main() {
   test('age uses completed calendar months, including the end of February', () {
     expect(ageAt('2024-01-31', '2024-02-28'), '0か月');
@@ -211,5 +265,69 @@ void main() {
       expect(tester.widget<PostScreen>(screen).id, id);
     }
     expect(find.bySemanticsLabel('次の写真'), findsNothing);
+  });
+
+  testWidgets(
+    'loads another page near the bottom and retries only on request',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 670);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = _PagedAlbum();
+      await tester.pumpWidget(MaterialApp(home: AlbumScreen(api)));
+      await tester.pumpAndSettle();
+      expect(api.calls, isEmpty);
+      expect(find.text('さらに読み込む'), findsNothing);
+
+      final grid = find.byType(CustomScrollView);
+      await tester.drag(grid, const Offset(0, -850));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(api.calls, ['page-2']);
+      await tester.drag(grid, const Offset(0, -200));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(api.calls, ['page-2']);
+
+      api.pending.completeError(StateError('offline'));
+      await tester.pumpAndSettle();
+      expect(api.calls, ['page-2']);
+      api.retry = true;
+      await tester.tap(find.text('読み込みを再試行'));
+      await tester.pumpAndSettle();
+      expect(api.calls, ['page-2', 'page-2']);
+      expect(find.text('12月11日'), findsOneWidget);
+      expect(find.text('読み込みを再試行'), findsNothing);
+    },
+  );
+
+  testWidgets('paginates short filtered albums and ignores the older request', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 670);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _PagedAlbum(filtered: true);
+    await tester.pumpWidget(MaterialApp(home: AlbumScreen(api)));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -850));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(api.calls, ['page-2']);
+
+    await tester.tap(find.text('すべての子ども'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('はる'));
+    await tester.pumpAndSettle();
+    expect(api.calls, ['page-2', 'filtered']);
+    expect(find.text('12月2日'), findsOneWidget);
+
+    api.pending.complete({
+      'posts': [_PagedAlbum.photoPost(11)],
+      'next': '',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('12月11日'), findsNothing);
+    expect(find.text('12月2日'), findsOneWidget);
   });
 }
