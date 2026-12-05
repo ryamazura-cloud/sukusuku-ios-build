@@ -220,20 +220,20 @@ export function registerContent(
     return c.json({ ok: true }, 200, headers)
   })
   app.put(family + '/notification-settings', small, async c => {
-    const { token, fid, preferences } = await json(c.req.raw)
+    const { token, fid, preferences, groupedAndroid } = await json(c.req.raw)
     const useFid = fid !== undefined
     if (useFid && fid !== '' && (typeof fid !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(fid))) {
       throw new HttpError(400, 'invalid installation ID')
     }
     const value = useFid ? fid : token
     if (preferences === undefined) {
-      await db(c).refreshNotificationToken(actor(c), text(value, 1024), useFid)
+      await db(c).refreshNotificationToken(actor(c), text(value, 1024), useFid, groupedAndroid === true)
       return c.json({ ok: true }, 200, headers)
     }
     if (!Array.isArray(preferences) || preferences.length > kinds.length ||
         !preferences.every(kind => typeof kind === 'string' && kinds.includes(kind))) {
       throw new HttpError(400, 'invalid preferences')
     }
-    return c.json(await db(c).notificationSettings(actor(c), text(value, 1024, true), [...new Set(preferences)], useFid), 200, headers)
+    return c.json(await db(c).notificationSettings(actor(c), text(value, 1024, true), [...new Set(preferences)], useFid, groupedAndroid === true), 200, headers)
   })
 }

@@ -321,6 +321,7 @@ class _AlbumTabsState extends State<_AlbumTabs> with WidgetsBindingObserver {
           SnackBar(
             content: Text(
               notice.notification?.body ??
+                  notice.data['body'] as String? ??
                   (notice.data['test'] == 'true'
                       ? 'テスト通知です。'
                       : '家族のアルバムに新しいお知らせがあります。'),
@@ -404,7 +405,11 @@ class _AlbumTabsState extends State<_AlbumTabs> with WidgetsBindingObserver {
     try {
       final token = await NotificationProbe().existingToken(updatedToken);
       if (!mounted || token == null) return;
-      await widget.api.change('notification-settings', 'PUT', {'fid': token});
+      await widget.api.change(
+        'notification-settings',
+        'PUT',
+        NotificationProbe.registrationFields(token),
+      );
     } catch (_) {
       // Notification settings can be opened to retry registration.
     }

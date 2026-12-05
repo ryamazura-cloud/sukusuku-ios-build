@@ -12,13 +12,16 @@ const pushMessages = {
 } as const
 type NoticeKind = Exclude<keyof typeof pushMessages, 'test'>
 type Attachment = { id: string; type: MediaType }
-type PushTarget = { token: string } | { fid: string }
+type PushTarget = ({ token: string } | { fid: string }) & { groupedAndroid?: boolean }
 const pushTarget = (doc: Doc | null): PushTarget | undefined => {
   const fid = string(doc, 'deviceFid')
   const token = string(doc, 'deviceToken')
-  return fid ? { fid } : token ? { token } : undefined
+  const target = fid ? { fid } : token ? { token } : undefined
+  return target && doc?.fields?.groupedAndroid?.booleanValue === true
+    ? { ...target, groupedAndroid: true } : target
 }
-const pushFields = (value: string, useFid: boolean) => ({
+const pushFields = (value: string, useFid: boolean, groupedAndroid = false) => ({
+  groupedAndroid: { booleanValue: !!value && groupedAndroid },
   deviceFid: s(useFid ? value : ''), deviceToken: s(useFid ? '' : value),
 })
 export type PostInput = { body: string; scope: Scope; childIds: string[]; capturedAt: string }
@@ -529,19 +532,22 @@ export class FamilyContent extends Firestore {
     if (owner) await this.notify(actor, id, 'commentReaction', 'reaction-' + crypto.randomUUID(), owner).catch(() => {})
   }
 
-  async refreshNotificationToken(actor: Actor, value: string, useFid = false) {
+  async refreshNotificationToken(actor: Actor, value: string, useFid = false, groupedAndroid = false) {
     await this.transaction(async tx => {
       const { doc } = await this.member(actor, tx)
       const current = pushTarget(doc)
       const optedOut = doc.fields?.pushEnabled?.booleanValue === false ||
         (doc.fields?.pushEnabled === undefined && !current && string(doc, 'preferences') !== undefined)
-      return { result: undefined, writes: !optedOut && (useFid ? string(doc, 'deviceFid') : string(doc, 'deviceToken')) !== value ? [
-        this.write(this.memberPath(actor), { ...doc.fields, ...pushFields(value, useFid), pushEnabled: flags }),
+      return { result: undefined, writes: !optedOut && (
+        (useFid ? string(doc, 'deviceFid') : string(doc, 'deviceToken')) !== value ||
+        (current?.groupedAndroid === true) !== groupedAndroid
+      ) ? [
+        this.write(this.memberPath(actor), { ...doc.fields, ...pushFields(value, useFid, groupedAndroid), pushEnabled: flags }),
       ] : [] }
     })
   }
 
-  async notificationSettings(actor: Actor, token?: string, preferences?: string[], useFid = false) {
+  async notificationSettings(actor: Actor, token?: string, preferences?: string[], useFid = false, groupedAndroid = false) {
     return this.transaction(async tx => {
       const { doc } = await this.member(actor, tx)
       if (token === undefined || preferences === undefined) return { result: {
@@ -550,7 +556,7 @@ export class FamilyContent extends Firestore {
           asJson<string[]>(doc, 'preferences') : ['post', 'comment', 'reaction', 'join'],
       }, writes: [] }
       return { result: { enabled: !!token, registered: !!token, preferences }, writes: [
-        this.write(this.memberPath(actor), { ...doc.fields, ...pushFields(token, useFid),
+        this.write(this.memberPath(actor), { ...doc.fields, ...pushFields(token, useFid, groupedAndroid),
           pushEnabled: { booleanValue: !!token }, preferences: s(JSON.stringify(preferences)) }),
       ] }
     })
@@ -574,16 +580,24 @@ export class FamilyContent extends Firestore {
 
   private async sendPush(target: PushTarget, kind: NoticeKind | 'test', postId?: string) {
     const project = this.root.split('/')[1]
+    const { groupedAndroid, ...destination } = target
+    const notification = { title: 'すくすく', body: pushMessages[kind] }
     try {
       const response = await this.fetcher('https://fcm.googleapis.com/v1/projects/' + project + '/messages:send', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + await this.google.token(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: { ...target, notification: {
-          title: 'すくすく', body: pushMessages[kind],
-        },
-        android: { priority: 'HIGH', notification: { channel_id: 'sukusuku_album' } },
-        apns: { headers: { 'apns-push-type': 'alert', 'apns-priority': '10' }, payload: { aps: { sound: 'default' } } },
-        data: { album: 'notices', ...(postId ? { post: postId } : {}), ...(kind === 'test' ? { test: 'true' } : {}) } } }),
+        body: JSON.stringify({ message: {
+          ...destination,
+          ...(groupedAndroid ? {} : { notification }),
+          android: { priority: 'HIGH', ...(groupedAndroid ? {} : {
+            notification: { channel_id: 'sukusuku_album' },
+          }) },
+          apns: { headers: { 'apns-push-type': 'alert', 'apns-priority': '10' },
+            payload: { aps: { sound: 'default', 'thread-id': 'sukusuku_album' } } },
+          data: { album: 'notices', ...(postId ? { post: postId } : {}),
+            ...(kind === 'test' ? { test: 'true' } : {}),
+            ...(groupedAndroid ? { grouped: 'true', ...notification } : {}) },
+        } }),
       })
       if (response.ok) return
       const body = await response.json().catch(() => null) as {

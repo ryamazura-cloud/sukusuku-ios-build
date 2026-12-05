@@ -419,7 +419,11 @@ class _NoticesScreenState extends State<NoticesScreen> {
     setState(() => busy = true);
     try {
       final token = await NotificationProbe().token();
-      await widget.api.change('notification-settings', 'PUT', {'fid': token});
+      await widget.api.change(
+        'notification-settings',
+        'PUT',
+        NotificationProbe.registrationFields(token),
+      );
       await widget.api.change('notification-test', 'POST');
     } catch (failure) {
       if (mounted) showFailure(context, failure);
@@ -490,7 +494,7 @@ class _NoticesScreenState extends State<NoticesScreen> {
       if (changed != true || !mounted) return;
       final token = push ? await NotificationProbe().token() : '';
       await widget.api.change('notification-settings', 'PUT', {
-        'fid': token,
+        ...NotificationProbe.registrationFields(token),
         'preferences': preferences.toList(),
       });
       if (mounted) reload();

@@ -61,6 +61,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.google.firebase:firebase-messaging:26.0.2")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("com.google.android.play:app-update:2.1.0")
     constraints {

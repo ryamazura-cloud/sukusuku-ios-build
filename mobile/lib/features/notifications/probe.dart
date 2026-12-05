@@ -8,6 +8,11 @@ import 'package:flutter/services.dart';
 class NotificationProbe {
   static Future<String>? _registration;
 
+  static Map<String, Object> registrationFields(String token) => {
+    'fid': token,
+    'groupedAndroid': defaultTargetPlatform == TargetPlatform.android,
+  };
+
   Stream<RemoteMessage> get foreground => FirebaseMessaging.onMessage;
   Future<String> token() async {
     return _registrationRequest(() async {

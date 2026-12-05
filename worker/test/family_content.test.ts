@@ -10,7 +10,7 @@ test('family content stays private, supports discussion, and purges only the ret
   const files = new Map()
   const removedAccounts = new Set<string>()
   let firebaseDeleteAvailable = true
-  const pushes: { token: string; notification: { body: string }; data: Record<string, string>; android: { notification: { channel_id: string } }; apns: { payload: { aps: { sound: string } } } }[] = []
+  const pushes: { token: string; notification: { body: string }; data: Record<string, string>; android: { notification: { channel_id: string } }; apns: { payload: { aps: { sound: string; 'thread-id': string } } } }[] = []
   const root = 'projects/fixture/databases/(default)/documents'
   const db = new FamilyContent('fixture', { token: async () => 'oauth' }, async (request, init) => {
     const url = new URL(String(request))
@@ -210,6 +210,7 @@ test('family content stays private, supports discussion, and purges only the ret
   assert.deepEqual(pushes[0].data, { album: 'notices', post: id })
   assert.equal(pushes[0].android.notification.channel_id, 'sukusuku_album')
   assert.equal(pushes[0].apns.payload.aps.sound, 'default')
+  assert.equal(pushes[0].apns.payload.aps['thread-id'], 'sukusuku_album')
   for (const uid of ['owner', 'parent', 'fatherSide']) {
     assert.equal((await request(uid, object)).status, 200)
   }
@@ -230,13 +231,24 @@ test('family content stays private, supports discussion, and purges only the ret
   for (const [user, token, preferences] of registrations) {
     assert.equal((await request(user, settings, 'PUT', { token, preferences })).status, 200)
   }
+  assert.equal((await request('parent', settings, 'PUT', {
+    token: 'eligible-device', groupedAndroid: true,
+  })).status, 200)
   const pushCount = pushes.length
   assert.equal((await request('fatherSide', path + '/comments', 'POST', { body: 'Lovely' })).status, 201)
   const commentPushes = pushes.slice(pushCount)
   assert.deepEqual(commentPushes.map(push => push.token).sort(), ['author-device', 'eligible-device'])
   for (const push of commentPushes) {
-    assert.equal(push.notification.body, '新しいコメントがありました。')
-    assert.deepEqual(push.data, { album: 'notices', post: id })
+    if (push.token === 'eligible-device') {
+      assert.equal(push.notification, undefined)
+      assert.deepEqual(push.data, {
+        album: 'notices', post: id, grouped: 'true', title: 'すくすく', body: '新しいコメントがありました。',
+      })
+      assert.equal(push.android.notification, undefined)
+    } else {
+      assert.equal(push.notification.body, '新しいコメントがありました。')
+      assert.deepEqual(push.data, { album: 'notices', post: id })
+    }
   }
   assert.equal((await request('fatherSide', path + '/reactions/love', 'PUT', { enabled: true })).status, 200)
   assert.equal((await (await request('owner', path + '/discussion')).json()).reactions.love, 1)
