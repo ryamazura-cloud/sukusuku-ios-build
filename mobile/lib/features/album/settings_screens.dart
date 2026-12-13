@@ -14,6 +14,7 @@ import '../family/family_api.dart';
 import '../notifications/probe.dart';
 import 'album_api.dart';
 import 'album_widgets.dart';
+import 'child_profile_editor.dart';
 import 'post_screen.dart';
 
 class ChildScreen extends StatefulWidget {
@@ -86,25 +87,26 @@ class _ChildScreenState extends State<ChildScreen> {
   }
 
   Future<void> edit([AlbumRow? child]) async {
-    final name = await textDialog(
-      context,
-      child == null ? '子どもを登録' : '子ども情報を編集',
-      label: '名前・ニックネーム',
-      initial: child?['name'] as String? ?? '',
-    );
-    if (name == null || name.trim().isEmpty || !mounted) return;
-    final birthday = await showDatePicker(
+    final fields = await showDialog<Map<String, Object?>>(
       context: context,
-      helpText: '生年月日を選択',
-      initialDate:
-          DateTime.tryParse(child?['birthday'] as String? ?? '') ??
-          DateTime.now(),
-      firstDate: DateTime(1900),
-      lastDate: DateTime(9999, 12, 31),
+      builder: (_) => ChildProfileEditor(child: child),
     );
-    if (birthday == null || !mounted) return;
+    if (fields == null || !mounted) return;
     final id = child?['id'] as String? ?? const Uuid().v4();
-    await change(id, {'name': name.trim(), 'birthday': dateLabel(birthday)});
+    await change(id, fields);
+  }
+
+  String profileSummary(AlbumRow child) {
+    final birthTime = child['birthTime'];
+    final height = child['birthHeightCm'];
+    final weight = child['birthWeightGrams'];
+    final blood = child['bloodType'];
+    return [
+      [child['birthday'], ?birthTime].join(' '),
+      if (height != null) '出生時の身長  $height cm',
+      if (weight != null) '出生時の体重  $weight g',
+      if (blood != null) '血液型  ${blood}型',
+    ].join('\n');
   }
 
   @override
@@ -136,7 +138,7 @@ class _ChildScreenState extends State<ChildScreen> {
             for (final item in children)
               ListTile(
                 title: Text(item['name'] as String),
-                subtitle: Text(item['birthday'] as String),
+                subtitle: Text(profileSummary(item)),
                 leading: ChildAvatar(item['avatar'] as String?),
                 trailing: widget.api.family.canInvite
                     ? PopupMenuButton<String>(
@@ -144,7 +146,7 @@ class _ChildScreenState extends State<ChildScreen> {
                         itemBuilder: (_) => [
                           const PopupMenuItem(
                             value: 'edit',
-                            child: Text('名前・生年月日を編集'),
+                            child: Text('プロフィールを編集'),
                           ),
                           const PopupMenuItem(
                             value: 'avatar',

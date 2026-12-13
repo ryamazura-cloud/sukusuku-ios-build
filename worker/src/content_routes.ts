@@ -32,6 +32,12 @@ function date(value: unknown) {
   return value
 }
 
+function optionalDetail<T>(value: unknown, valid: (value: unknown) => value is T, field: string) {
+  if (value === undefined || value === null) return value
+  if (!valid(value)) throw new HttpError(400, 'invalid ' + field)
+  return value
+}
+
 function input(fields: Record<string, unknown>): PostInput {
   const { body, scope, capturedAt, childIds } = fields
   if (typeof scope !== 'string' || !scopes.includes(scope) || !Array.isArray(childIds) || childIds.length > 20) {
@@ -122,10 +128,21 @@ export function registerContent(
   })
   app.get(family + '/children', async c => c.json({ children: await db(c).children(actor(c)) }, 200, headers))
   app.put(family + '/children/:id', small, async c => {
-    const { name, birthday } = await json(c.req.raw)
+    const { name, birthday, birthTime, birthHeightCm, birthWeightGrams, bloodType } = await json(c.req.raw)
     const day = date(birthday)
     if (day < '1900-01-01') throw new HttpError(400, 'invalid birthday')
-    await db(c).changeChild(actor(c), ensureId(c.req.param('id')), { name: text(name, 60), birthday: day })
+    await db(c).changeChild(actor(c), ensureId(c.req.param('id')), {
+      name: text(name, 60),
+      birthday: day,
+      birthTime: optionalDetail(birthTime, (value): value is string =>
+        typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value), 'birth time'),
+      birthHeightCm: optionalDetail(birthHeightCm, (value): value is number =>
+        typeof value === 'number' && Number.isFinite(value) && value > 0, 'birth height'),
+      birthWeightGrams: optionalDetail(birthWeightGrams, (value): value is number =>
+        typeof value === 'number' && Number.isSafeInteger(value) && value > 0, 'birth weight'),
+      bloodType: optionalDetail(bloodType, (value): value is string =>
+        typeof value === 'string' && ['A', 'B', 'O', 'AB'].includes(value), 'blood type'),
+    })
     return c.json({ ok: true }, 200, headers)
   })
   app.delete(family + '/children/:id', async c => {

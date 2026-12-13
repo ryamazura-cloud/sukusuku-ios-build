@@ -1,5 +1,5 @@
 import { HttpError, mayPost, mayView, reserveBytes, type MediaType, type Scope } from './domain.ts'
-import { Firestore, FirestorePrecondition, digest, formerAlbums, integer, n, s, string, usageFields, userKey, type Doc, type Write } from './firestore.ts'
+import { Firestore, FirestorePrecondition, digest, formerAlbums, integer, n, s, string, usageFields, userKey, type Doc, type Value, type Write } from './firestore.ts'
 
 type Actor = { uid: string; family: string }
 const pushMessages = {
@@ -25,6 +25,14 @@ const pushFields = (value: string, useFid: boolean, groupedAndroid = false) => (
   deviceFid: s(useFid ? value : ''), deviceToken: s(useFid ? '' : value),
 })
 export type PostInput = { body: string; scope: Scope; childIds: string[]; capturedAt: string }
+export type ChildProfileInput = {
+  name: string
+  birthday: string
+  birthTime?: string | null
+  birthHeightCm?: number | null
+  birthWeightGrams?: number | null
+  bloodType?: string | null
+}
 const ready = 'published'
 const now = () => new Date().toISOString()
 const idOf = (doc: Doc) => doc.name.split('/').at(-1)!
@@ -246,23 +254,39 @@ export class FamilyContent extends Firestore {
 
   async children(actor: Actor) {
     await this.member(actor)
-    const result: { id: string; name: string; birthday: string; avatar?: string }[] = []
+    const result: (ChildProfileInput & { id: string; avatar?: string })[] = []
     for await (const child of this.documents(this.family(actor) + '/children')) {
       const avatar = string(child, 'avatar')
       result.push({ id: idOf(child), name: string(child, 'name')!, birthday: string(child, 'birthday')!,
-        ...(avatar ? { avatar } : {}) })
+        ...(avatar ? { avatar } : {}),
+        birthTime: string(child, 'birthTime'),
+        birthHeightCm: child.fields?.birthHeightCm?.doubleValue,
+        birthWeightGrams: child.fields?.birthWeightGrams?.integerValue === undefined
+          ? undefined : integer(child, 'birthWeightGrams'),
+        bloodType: string(child, 'bloodType'),
+      })
     }
     return result
   }
 
-  async changeChild(actor: Actor, id: string, child: { name: string; birthday: string } | null) {
+  async changeChild(actor: Actor, id: string, child: ChildProfileInput | null) {
     const path = this.family(actor) + '/children/' + id
     return this.transaction(async tx => {
       await this.posting(actor, tx)
-      const previous = child ? await this.get(path, tx) : null
-      return { result: undefined, writes: [child
-        ? this.write(path, { ...previous?.fields, name: s(child.name), birthday: s(child.birthday) })
-        : this.remove(path)] }
+      if (!child) return { result: undefined, writes: [this.remove(path)] }
+      const previous = await this.get(path, tx)
+      const fields: Record<string, Value> = { ...previous?.fields, name: s(child.name), birthday: s(child.birthday) }
+      const details: Record<string, Value | null | undefined> = {
+        birthTime: child.birthTime == null ? child.birthTime : s(child.birthTime),
+        birthHeightCm: child.birthHeightCm == null ? child.birthHeightCm : { doubleValue: child.birthHeightCm },
+        birthWeightGrams: child.birthWeightGrams == null ? child.birthWeightGrams : n(child.birthWeightGrams),
+        bloodType: child.bloodType == null ? child.bloodType : s(child.bloodType),
+      }
+      for (const [key, value] of Object.entries(details)) {
+        if (value === null) delete fields[key]
+        else if (value !== undefined) fields[key] = value
+      }
+      return { result: undefined, writes: [this.write(path, fields)] }
     })
   }
 

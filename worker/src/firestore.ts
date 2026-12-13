@@ -4,7 +4,7 @@ import {
 } from './domain.ts'
 import { GoogleAccess } from './google.ts'
 
-export type Value = { stringValue?: string; integerValue?: string; booleanValue?: boolean }
+export type Value = { stringValue?: string; integerValue?: string; doubleValue?: number; booleanValue?: boolean }
 export type Doc = { name: string; fields?: Record<string, Value> }
 export type Write = { update: Doc; currentDocument?: { exists: boolean } } | { delete: string }
 type Media = { type: MediaType; bytes: number; key: string }

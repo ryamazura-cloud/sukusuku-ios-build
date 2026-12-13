@@ -195,6 +195,21 @@ test('family content stays private, supports discussion, and purges only the ret
   assert.equal((await request('anon-admin', avatarPath, 'PUT', { avatar: null })).status, 200)
   assert.equal((await (await request('anon-viewer', anonUrl + '/children')).json()).children[0].avatar, undefined)
 
+  const childProfile = { name: 'Baby', birthday: '2090-03-02' }
+  const birthDetails = { birthTime: '03:07', birthHeightCm: 49.5, birthWeightGrams: 3120, bloodType: 'AB' }
+  assert.equal((await request('anon-viewer', childPath, 'PUT', { ...childProfile, ...birthDetails })).status, 403)
+  for (const invalid of [{ birthTime: '24:00' }, { birthHeightCm: -1 }, { birthWeightGrams: 3120.5 }, { bloodType: 'Z' }]) {
+    assert.equal((await request('anon-admin', childPath, 'PUT', { ...childProfile, ...birthDetails, ...invalid })).status, 400)
+  }
+  assert.equal((await request('anon-admin', childPath, 'PUT', { ...childProfile, ...birthDetails })).status, 200)
+  // A legacy app editing only the name or date must preserve the additional fields.
+  assert.equal((await request('anon-admin', childPath, 'PUT', childProfile)).status, 200)
+  const savedChild = async () => (await (await request('anon-viewer', anonUrl + '/children')).json()).children[0]
+  const childId = scheduledChild.children[0].id
+  assert.deepEqual(await savedChild(), { id: childId, ...childProfile, ...birthDetails })
+  assert.equal((await request('anon-admin', childPath, 'PUT', { ...childProfile, birthTime: null, bloodType: null })).status, 200)
+  assert.deepEqual(await savedChild(), { id: childId, ...childProfile, birthHeightCm: 49.5, birthWeightGrams: 3120 })
+
   const getNotices = async (uid: string, root = url) =>
     (await (await request(uid, root + '/notifications')).json()).notices as { kind: string; actor?: string; post?: string }[]
   const joins = (await getNotices('anon-admin', anonUrl)).filter(item => item.kind === 'join')
