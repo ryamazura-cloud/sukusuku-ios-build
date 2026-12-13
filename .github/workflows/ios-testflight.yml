@@ -5,7 +5,14 @@ on:
       build_number:
         description: App Store Connect build number (increase for every upload)
         required: true
-        default: '2'
+      distribution:
+        description: In-app update destination for this build
+        type: choice
+        required: true
+        default: app-store
+        options:
+          - app-store
+          - testflight
       runner:
         description: macOS runner for TestFlight
         type: choice
@@ -29,7 +36,8 @@ jobs:
       run:
         working-directory: mobile
     env:
-      IOS_VERSION: '1.1'
+      IOS_VERSION: '1.2'
+      APP_DISTRIBUTION: ${{ inputs.distribution }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       BUILD_NUMBER: ${{ inputs.build_number }}
     steps:
@@ -40,6 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          [[ "$APP_DISTRIBUTION" == app-store || "$APP_DISTRIBUTION" == testflight ]]
           git init "$RUNNER_TEMP/flutter"
           git -C "$RUNNER_TEMP/flutter" remote add origin https://github.com/flutter/flutter.git
           git -C "$RUNNER_TEMP/flutter" fetch --depth=1 origin c197ca5199e9ee5661e865596c9c07294dfab51c
@@ -139,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           flutter build ipa --release --no-pub --build-name "$IOS_VERSION" --build-number "$BUILD_NUMBER" \
-            --dart-define=APP_DISTRIBUTION=testflight \
+            --dart-define="APP_DISTRIBUTION=$APP_DISTRIBUTION" \
             --dart-define-from-file="$RUNNER_TEMP/family-ios-dev.json" \
             --export-options-plist="$RUNNER_TEMP/family-export.plist"
           shopt -s nullglob
