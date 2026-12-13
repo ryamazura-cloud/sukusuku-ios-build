@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show SynchronousFuture, ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:video_compress/video_compress.dart';
 
@@ -20,10 +22,12 @@ class AlbumScreen extends StatefulWidget {
     this.api, {
     super.key,
     this.active = true,
+    this.refreshRequests,
     this.updateBanner,
   });
   final AlbumApi api;
   final bool active;
+  final ValueListenable<int>? refreshRequests;
   final Widget? updateBanner;
 
   @override
@@ -42,33 +46,113 @@ class _AlbumScreenState extends State<AlbumScreen> {
   bool paginationFailed = false;
   (int, int)? visiblePage;
   bool busy = false;
+  Timer? refreshTimer;
+  bool refreshing = false;
+  bool refreshAgain = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.refreshRequests?.addListener(scheduleRefresh);
+  }
 
   @override
   void didUpdateWidget(covariant AlbumScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) reload();
+    if (widget.refreshRequests != oldWidget.refreshRequests) {
+      oldWidget.refreshRequests?.removeListener(scheduleRefresh);
+      widget.refreshRequests?.addListener(scheduleRefresh);
+    }
+    if (widget.active && !oldWidget.active) scheduleRefresh();
+  }
+
+  @override
+  void dispose() {
+    refreshTimer?.cancel();
+    widget.refreshRequests?.removeListener(scheduleRefresh);
+    super.dispose();
   }
 
   Future<(List<AlbumRow>, AlbumRow)> load() async {
+    final filter = child;
     final result = await Future.wait([
       widget.api.get('children'),
-      widget.api.get('posts', query: {'child': ?child}),
+      widget.api.get('posts', query: {'child': ?filter}),
     ]);
     final children = rows(result[0]['children']);
-    if (child != null && !children.any((item) => item['id'] == child)) {
-      child = null;
+    if (filter != null && !children.any((item) => item['id'] == filter)) {
       return (children, await widget.api.get('posts'));
     }
     return (children, result[1]);
   }
 
   void reload() => setState(() {
+    refreshTimer?.cancel();
     more.clear();
     page = null;
     loadingMore = false;
     paginationFailed = false;
     album = load();
   });
+
+  void scheduleRefresh() {
+    refreshTimer?.cancel();
+    // A notification tap and app resume can request the same refresh.
+    refreshTimer = Timer(const Duration(milliseconds: 300), refresh);
+  }
+
+  Future<void> refresh() async {
+    if (refreshing) {
+      refreshAgain = true;
+      return;
+    }
+    refreshing = true;
+    final previous = album;
+    final filter = child;
+    try {
+      final result = await load();
+      final (children, feed) = result;
+      final effectiveFilter = children.any((item) => item['id'] == filter)
+          ? filter
+          : null;
+      final refreshedMore = <AlbumRow>[];
+      var next = feed['next'] as String;
+      final cursors = <String>{};
+      // Keep as many older posts loaded as before the refresh.
+      while (mounted &&
+          previous == album &&
+          filter == effectiveFilter &&
+          refreshedMore.length < more.length &&
+          next.isNotEmpty &&
+          cursors.add(next)) {
+        final result = await widget.api.get(
+          'posts',
+          query: {'cursor': next, 'child': ?effectiveFilter},
+        );
+        refreshedMore.addAll(rows(result['posts']));
+        next = result['next'] as String;
+      }
+      if (!mounted || previous != album || filter != child) return;
+      setState(() {
+        child = effectiveFilter;
+        more
+          ..clear()
+          ..addAll(refreshedMore);
+        page = cursors.contains(next) ? '' : next;
+        loadingMore = false;
+        paginationFailed = false;
+        album = SynchronousFuture(result);
+      });
+    } catch (_) {
+      // Keep the displayed album available if an automatic refresh fails.
+    } finally {
+      refreshing = false;
+      if (mounted && refreshAgain) {
+        refreshAgain = false;
+        scheduleRefresh();
+      }
+    }
+  }
 
   DateTime? captured(AlbumRow post) =>
       DateTime.tryParse(post['capturedAt'] as String? ?? '') ??
@@ -283,6 +367,9 @@ class _AlbumScreenState extends State<AlbumScreen> {
       }
 
       final (children, feed) = snapshot.data!;
+      if (child != null && !children.any((item) => item['id'] == child)) {
+        child = null;
+      }
       final posts = [...rows(feed['posts']), ...more];
       final next = page ?? feed['next'] as String;
       final years = <int>{
@@ -428,7 +515,7 @@ class _AlbumScreenState extends State<AlbumScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(9, 6, 8, 0),
               child: DefaultTabController(
-                key: ValueKey(visibleYear),
+                key: ValueKey(view),
                 length: 12,
                 initialIndex: month - 1,
                 child: TabBar(

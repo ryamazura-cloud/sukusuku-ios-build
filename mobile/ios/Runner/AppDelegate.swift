@@ -13,6 +13,23 @@ import UIKit
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     app.setMethodCallHandler { call, result in
+      if call.method == "takeReleaseNotes" {
+        guard let args = call.arguments as? [String: Any],
+              let release = args["release"] as? String, !release.isEmpty
+        else {
+          result(false)
+          return
+        }
+        let key = "release_notes." + release
+        let preferences = UserDefaults.standard
+        guard !preferences.bool(forKey: key) else {
+          result(false)
+          return
+        }
+        preferences.set(true, forKey: key)
+        result(args["eligible"] as? Bool == true)
+        return
+      }
       guard call.method == "buildNumber" else {
         result(FlutterMethodNotImplemented)
         return
@@ -144,6 +161,7 @@ private final class SukusukuVideoScreen: UIViewController {
     self.result = result
     super.init(nibName: nil, bundle: nil)
     playback.player = AVPlayer(url: file)
+    playback.videoGravity = .resizeAspect
   }
 
   required init?(coder: NSCoder) { return nil }
@@ -165,6 +183,11 @@ private final class SukusukuVideoScreen: UIViewController {
       playback.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     playback.didMove(toParent: self)
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    playback.player?.play()
   }
 
   @objc private func closePlayback() {

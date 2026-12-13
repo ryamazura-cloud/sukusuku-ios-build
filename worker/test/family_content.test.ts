@@ -5,6 +5,48 @@ import { HttpError } from '../src/domain.ts'
 import { FamilyContent } from '../src/family_content.ts'
 import { userKey } from '../src/firestore.ts'
 
+test('notices remain newest first when descending document listing fails', async () => {
+  const root = 'projects/fixture/databases/(default)/documents'
+  const actor = { family: 'family', uid: 'owner' }
+  const member = root + '/families/family/members/' + userKey(actor.uid)
+  const docs = Array.from({ length: 25 }, (_, index) => {
+    const actor = String(25 - index).padStart(2, '0')
+    return { name: member + '/notices/' + actor, fields: {
+      kind: { stringValue: 'join' }, actor: { stringValue: actor },
+    } }
+  })
+  const db = new FamilyContent('fixture', { token: async () => 'oauth' }, async (request, init) => {
+    const url = new URL(String(request))
+    const path = url.pathname.slice('/v1/'.length)
+    if (path === member + '/notices') {
+      assert.equal(url.searchParams.get('orderBy'), '__name__ desc')
+      return Response.json({ error: { status: 'FAILED_PRECONDITION' } }, { status: 400 })
+    }
+    if (path === member + ':runQuery') {
+      const { structuredQuery } = JSON.parse(String(init?.body))
+      assert.deepEqual(structuredQuery.from, [{ collectionId: 'notices' }])
+      assert.deepEqual(structuredQuery.orderBy, [{ field: { fieldPath: '__name__' }, direction: 'DESCENDING' }])
+      const after = structuredQuery.startAt?.values[0].referenceValue
+      if (after) assert.equal(structuredQuery.startAt.before, false)
+      const remaining = docs.filter(doc => !after || doc.name < after)
+      return Response.json(remaining.slice(0, structuredQuery.limit).map(document => ({ document })))
+    }
+    if (path === member) return Response.json({ fields: {
+      role: { stringValue: 'admin' }, active: { booleanValue: true },
+    } })
+    return Response.json({}, { status: 404 })
+  })
+
+  const first = await db.notices(actor, '')
+  assert.equal(first.notices.length, 20)
+  assert.equal(first.notices[0].actor, '25')
+  assert.equal(first.notices.at(-1)?.actor, '06')
+  assert.ok(first.next)
+  const second = await db.notices(actor, first.next)
+  assert.deepEqual(second.notices.map(notice => notice.actor), ['05', '04', '03', '02', '01'])
+  assert.equal(second.next, '')
+})
+
 test('family content stays private, supports discussion, and purges only the retiring user', async () => {
   const docs = new Map()
   const files = new Map()

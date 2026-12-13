@@ -42,20 +42,49 @@ export class FamilyContent extends Firestore {
     return this.call<{ documents?: Doc[]; nextPageToken?: string }>('/' + path + '?' + params)
   }
 
-  private async newestPage(path: string, cursor: string) {
+  private async newestPage(path: string, cursor: string, queryOnPrecondition = false) {
     const fallbackPrefix = 'asc:'
+    const queryPrefix = 'before:'
+    if (queryOnPrecondition && cursor.startsWith(queryPrefix)) {
+      const previousId = cursor.slice(queryPrefix.length)
+      if (!/^[a-zA-Z0-9_-]{1,200}$/.test(previousId)) throw new HttpError(400, 'invalid cursor')
+      return this.newestQueryPage(path, queryPrefix, previousId)
+    }
     if (!cursor.startsWith(fallbackPrefix)) {
       try {
         return await this.listPage(path, cursor, '__name__ desc', 20)
       } catch (error) {
         // Firestore page tokens are tied to their original ordering.
         if (cursor || !(error instanceof FirestorePrecondition)) throw error
+        if (queryOnPrecondition) return this.newestQueryPage(path, queryPrefix)
       }
     }
     const page = await this.listPage(path, cursor.slice(fallbackPrefix.length), '__name__ asc', 20)
     return {
       documents: page.documents?.reverse(),
       nextPageToken: page.nextPageToken ? fallbackPrefix + page.nextPageToken : undefined,
+    }
+  }
+
+  private async newestQueryPage(path: string, cursorPrefix: string, previousId?: string) {
+    const slash = path.lastIndexOf('/')
+    const entries = await this.call<{ document?: Doc }[]>('/' + path.slice(0, slash) + ':runQuery', {
+      method: 'POST',
+      body: JSON.stringify({ structuredQuery: {
+        from: [{ collectionId: path.slice(slash + 1) }],
+        orderBy: [{ field: { fieldPath: '__name__' }, direction: 'DESCENDING' }],
+        ...(previousId ? { startAt: {
+          values: [{ referenceValue: this.root + '/' + path + '/' + previousId }],
+          before: false,
+        } } : {}),
+        limit: 21,
+      } }),
+    })
+    const documents = entries.flatMap(entry => entry.document ? [entry.document] : [])
+    const page = documents.slice(0, 20)
+    return {
+      documents: page,
+      nextPageToken: documents.length > page.length ? cursorPrefix + idOf(page[page.length - 1]) : undefined,
     }
   }
 
@@ -659,7 +688,8 @@ export class FamilyContent extends Firestore {
 
   async notices(actor: Actor, cursor: string) {
     const { member } = await this.member(actor)
-    const page = await this.newestPage(this.memberPath(actor) + '/notices', cursor)
+    // The ascending fallback starts at the oldest records, hiding recent notices.
+    const page = await this.newestPage(this.memberPath(actor) + '/notices', cursor, true)
     const records = page.documents ?? []
     const posts = new Map<string, Promise<Doc | null>>()
     for (const item of records) {

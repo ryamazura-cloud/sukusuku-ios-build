@@ -11,6 +11,7 @@ import '../album/album_api.dart';
 import '../album/album_screen.dart';
 import '../album/album_widgets.dart';
 import '../album/post_screen.dart';
+import '../album/release_notes.dart';
 import '../album/update_banner.dart';
 import '../album/settings_screens.dart';
 import '../auth/auth.dart';
@@ -42,6 +43,7 @@ class AlbumEntry extends ConsumerStatefulWidget {
 class _AlbumEntryState extends ConsumerState<AlbumEntry> {
   late Future<EntryState> entry = load();
   StreamSubscription<RemoteMessage>? notices;
+  final contentRefresh = ValueNotifier(0);
   FamilyMembership? completedFamily;
   bool creating = false;
   bool deleting = false;
@@ -66,7 +68,8 @@ class _AlbumEntryState extends ConsumerState<AlbumEntry> {
   }
 
   Future<void> openNotice(RemoteMessage notice) async {
-    if (notice.data['album'] != 'notices') return;
+    if (!mounted || notice.data['album'] != 'notices') return;
+    contentRefresh.value++;
     try {
       final family = completedFamily ?? (await entry).family;
       if (!mounted || family == null) return;
@@ -78,7 +81,9 @@ class _AlbumEntryState extends ConsumerState<AlbumEntry> {
       }
       await Navigator.push<void>(
         context,
-        MaterialPageRoute(builder: (_) => NoticesScreen(album)),
+        MaterialPageRoute(
+          builder: (_) => NoticesScreen(album, refreshRequests: contentRefresh),
+        ),
       );
     } catch (failure) {
       if (mounted) showFailure(context, failure);
@@ -88,6 +93,7 @@ class _AlbumEntryState extends ConsumerState<AlbumEntry> {
   @override
   void dispose() {
     unawaited(notices?.cancel());
+    contentRefresh.dispose();
     super.dispose();
   }
 
@@ -119,6 +125,7 @@ class _AlbumEntryState extends ConsumerState<AlbumEntry> {
         await auth.signOut();
       }
     }
+    if (family == null) await ReleaseNotes.take(existingAlbum: false);
     final code = widget.code;
     if (family != null || code == null)
       return (family: family, parentInvite: null);
@@ -244,6 +251,7 @@ class _AlbumEntryState extends ConsumerState<AlbumEntry> {
       if (family != null) {
         return _AlbumTabs(
           key: ValueKey(family.id),
+          contentRefresh: contentRefresh,
           onRemoved: membershipRemoved,
           api: AlbumApi(api, family),
           base: widget.base,
@@ -279,12 +287,14 @@ class _AlbumEntryState extends ConsumerState<AlbumEntry> {
 class _AlbumTabs extends StatefulWidget {
   const _AlbumTabs({
     super.key,
+    required this.contentRefresh,
     required this.onRemoved,
     required this.api,
     required this.base,
     required this.onDeleted,
   });
   final AlbumApi api;
+  final ValueNotifier<int> contentRefresh;
   final Uri base;
   final Future<void> Function() onDeleted;
   final VoidCallback onRemoved;
@@ -308,44 +318,48 @@ class _AlbumTabsState extends State<_AlbumTabs> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(ReleaseNotes.showIfNeeded(context));
+    });
     final messaging = FirebaseMessaging.instance;
     tokenUpdates = messaging.onRegistered.listen(
       (token) => unawaited(syncToken(token)),
     );
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       unawaited(enableForegroundPresentation(messaging));
-    } else if (defaultTargetPlatform == TargetPlatform.android) {
-      foregroundNotices = FirebaseMessaging.onMessage.listen((notice) {
-        if (!mounted || notice.data['album'] != 'notices') return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              notice.notification?.body ??
-                  notice.data['body'] as String? ??
-                  (notice.data['test'] == 'true'
-                      ? 'テスト通知です。'
-                      : '家族のアルバムに新しいお知らせがあります。'),
-            ),
-            action: SnackBarAction(
-              label: '開く',
-              onPressed: () async {
-                if (!mounted) return;
-                final post = _noticePostId(notice);
-                if (post == null) {
-                  setState(() => tab = 1);
-                  return;
-                }
-                try {
-                  await PostScreen.openFromNotice(context, widget.api, post);
-                } catch (failure) {
-                  if (mounted) showFailure(context, failure);
-                }
-              },
-            ),
-          ),
-        );
-      });
     }
+    foregroundNotices = FirebaseMessaging.onMessage.listen((notice) {
+      if (!mounted || notice.data['album'] != 'notices') return;
+      if (notice.data['test'] != 'true') widget.contentRefresh.value++;
+      if (defaultTargetPlatform != TargetPlatform.android) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            notice.notification?.body ??
+                notice.data['body'] as String? ??
+                (notice.data['test'] == 'true'
+                    ? 'テスト通知です。'
+                    : '家族のアルバムに新しいお知らせがあります。'),
+          ),
+          action: SnackBarAction(
+            label: '開く',
+            onPressed: () async {
+              if (!mounted) return;
+              final post = _noticePostId(notice);
+              if (post == null) {
+                setState(() => tab = 1);
+                return;
+              }
+              try {
+                await PostScreen.openFromNotice(context, widget.api, post);
+              } catch (failure) {
+                if (mounted) showFailure(context, failure);
+              }
+            },
+          ),
+        ),
+      );
+    });
     unawaited(syncToken());
     unawaited(checkUpdate());
   }
@@ -365,6 +379,7 @@ class _AlbumTabsState extends State<_AlbumTabs> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      widget.contentRefresh.value++;
       unawaited(syncToken());
       unawaited(checkUpdate());
       unawaited(checkMembership());
@@ -435,6 +450,7 @@ class _AlbumTabsState extends State<_AlbumTabs> with WidgetsBindingObserver {
                 AlbumScreen(
                   widget.api,
                   active: tab == 0,
+                  refreshRequests: widget.contentRefresh,
                   updateBanner:
                       distribution != null &&
                           updateBuild > 0 &&
@@ -446,7 +462,13 @@ class _AlbumTabsState extends State<_AlbumTabs> with WidgetsBindingObserver {
                         )
                       : null,
                 ),
-                if (tab == 1) NoticesScreen(widget.api) else const SizedBox(),
+                if (tab == 1)
+                  NoticesScreen(
+                    widget.api,
+                    refreshRequests: widget.contentRefresh,
+                  )
+                else
+                  const SizedBox(),
                 if (openedSettings)
                   FamilyScreen(
                     widget.base,

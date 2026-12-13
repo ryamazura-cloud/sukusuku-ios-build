@@ -1,7 +1,7 @@
 package biz.wisemap.family_share
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -15,9 +15,12 @@ import androidx.exifinterface.media.ExifInterface
 import android.graphics.Color
 import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
 import com.google.android.play.core.install.model.UpdateAvailability
 import io.flutter.embedding.android.FlutterActivity
@@ -36,7 +39,7 @@ class MainActivity : FlutterActivity() {
 
     private var pendingSave: PendingSave? = null
     private val saveRequest = 9124
-    private var activePlayback: AlertDialog? = null
+    private var activePlayback: Dialog? = null
     private var activeVideo: VideoView? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -50,6 +53,12 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method == "playUpdateBuild") {
                     checkPlayUpdate(result)
+                    return@setMethodCallHandler
+                }
+                if (call.method == "takeReleaseNotes") {
+                    val release = call.argument<String>("release")
+                    val eligible = call.argument<Boolean>("eligible") == true
+                    result.success(takeReleaseNotes(release, eligible))
                     return@setMethodCallHandler
                 }
                 if (call.method != "buildNumber") {
@@ -85,6 +94,15 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun takeReleaseNotes(release: String?, eligible: Boolean): Boolean {
+        if (release.isNullOrEmpty()) return false
+        val preferences = getSharedPreferences("release_notes", MODE_PRIVATE)
+        if (preferences.getBoolean(release, false)) return false
+        preferences.edit().putBoolean(release, true).apply()
+        val info = packageManager.getPackageInfo(packageName, 0)
+        return eligible && info.lastUpdateTime > info.firstInstallTime
     }
 
     private fun checkPlayUpdate(result: MethodChannel.Result) {
@@ -205,25 +223,35 @@ class MainActivity : FlutterActivity() {
 
         val video = VideoView(this)
         val controller = MediaController(this)
+        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
         val frame = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            minimumHeight = (220 * resources.displayMetrics.density).toInt()
             addView(video, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER
             ))
+            addView(Button(context).apply {
+                text = "閉じる"
+                setOnClickListener { dialog.dismiss() }
+            }, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ))
         }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("動画")
-            .setView(frame)
-            .setPositiveButton("閉じる", null)
-            .create()
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { view, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        dialog.setContentView(frame)
         var failed = false
         activePlayback = dialog
         activeVideo = video
         video.setMediaController(controller)
         controller.setAnchorView(video)
         video.setOnPreparedListener {
-            video.seekTo(1)
+            video.start()
             controller.show(3000)
         }
         video.setOnErrorListener { _, _, _ ->
@@ -240,6 +268,9 @@ class MainActivity : FlutterActivity() {
             else result.success(null)
         }
         dialog.show()
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        )
         video.setVideoPath(file.path)
     }
 

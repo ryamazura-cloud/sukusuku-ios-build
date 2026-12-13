@@ -1,8 +1,10 @@
 import '../family/member_avatar.dart';
 import '../../app/scrapbook.dart';
 
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show SynchronousFuture, ValueListenable;
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
@@ -386,9 +388,15 @@ IconData _noticeIcon(Object? kind) => switch (kind) {
 };
 
 class NoticesScreen extends StatefulWidget {
-  const NoticesScreen(this.api, {super.key, this.openSettings = false});
+  const NoticesScreen(
+    this.api, {
+    super.key,
+    this.openSettings = false,
+    this.refreshRequests,
+  });
   final AlbumApi api;
   final bool openSettings;
+  final ValueListenable<int>? refreshRequests;
   @override
   State<NoticesScreen> createState() => _NoticesScreenState();
 }
@@ -398,7 +406,12 @@ class _NoticesScreenState extends State<NoticesScreen> {
   final more = <AlbumRow>[];
   String? page;
   bool busy = false;
+  Timer? refreshTimer;
+  bool refreshing = false;
+  bool refreshAgain = false;
+
   void reload() => setState(() {
+    refreshTimer?.cancel();
     data = widget.api.get('notifications');
     more.clear();
     page = null;
@@ -407,10 +420,58 @@ class _NoticesScreenState extends State<NoticesScreen> {
   @override
   void initState() {
     super.initState();
+    widget.refreshRequests?.addListener(scheduleRefresh);
     if (widget.openSettings) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) settings();
       });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant NoticesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshRequests != widget.refreshRequests) {
+      oldWidget.refreshRequests?.removeListener(scheduleRefresh);
+      widget.refreshRequests?.addListener(scheduleRefresh);
+    }
+  }
+
+  @override
+  void dispose() {
+    refreshTimer?.cancel();
+    widget.refreshRequests?.removeListener(scheduleRefresh);
+    super.dispose();
+  }
+
+  void scheduleRefresh() {
+    refreshTimer?.cancel();
+    refreshTimer = Timer(const Duration(milliseconds: 300), refresh);
+  }
+
+  Future<void> refresh() async {
+    if (refreshing) {
+      refreshAgain = true;
+      return;
+    }
+    refreshing = true;
+    final previous = data;
+    try {
+      final latest = await widget.api.get('notifications');
+      if (!mounted || previous != data) return;
+      setState(() {
+        data = SynchronousFuture(latest);
+        more.clear();
+        page = null;
+      });
+    } catch (_) {
+      // Keep the previous notices visible when an automatic refresh fails.
+    } finally {
+      refreshing = false;
+      if (mounted && refreshAgain) {
+        refreshAgain = false;
+        scheduleRefresh();
+      }
     }
   }
 
@@ -574,20 +635,23 @@ class _NoticesScreenState extends State<NoticesScreen> {
                 onPressed: busy
                     ? null
                     : () async {
+                        final previous = data;
                         setState(() => busy = true);
                         try {
                           final result = await widget.api.get(
                             'notifications',
                             query: {'cursor': next},
                           );
-                          if (mounted) {
+                          if (mounted && previous == data) {
                             setState(() {
                               more.addAll(rows(result['notices']));
                               page = result['next'] as String;
                             });
                           }
                         } catch (failure) {
-                          if (mounted) showFailure(this.context, failure);
+                          if (mounted && previous == data) {
+                            showFailure(this.context, failure);
+                          }
                         } finally {
                           if (mounted) setState(() => busy = false);
                         }

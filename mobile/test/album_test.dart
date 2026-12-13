@@ -6,6 +6,7 @@ import 'package:family_share/features/album/album_screen.dart';
 import 'package:family_share/features/album/album_widgets.dart';
 import 'package:family_share/features/album/update_banner.dart';
 import 'package:family_share/features/album/post_screen.dart';
+import 'package:family_share/features/album/settings_screens.dart';
 import 'package:family_share/features/family/family_api.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -142,7 +143,99 @@ class _PagedAlbum extends _Album {
   }
 }
 
+class _RefreshingAlbum extends _Album {
+  _RefreshingAlbum() : super('grandparent');
+
+  int requests = 0;
+  Completer<AlbumRow>? response;
+
+  @override
+  Future<AlbumRow> get(String endpoint, {Map<String, String>? query}) async {
+    if (endpoint == 'children') return {'children': []};
+    requests++;
+    return response?.future ??
+        {
+          'posts': [_PagedAlbum.photoPost(1)],
+          'next': '',
+        };
+  }
+}
+
+class _NoticeAlbum extends _Album {
+  _NoticeAlbum() : super('grandparent');
+
+  String actor = 'パパ';
+
+  @override
+  Future<AlbumRow> get(String endpoint, {Map<String, String>? query}) async => {
+    'notices': [
+      {'kind': 'join', 'actor': actor, 'at': '2026-01-01T00:00:00Z'},
+    ],
+    'next': '',
+  };
+}
+
 void main() {
+  testWidgets('an open notices tab refreshes when the app requests it', (
+    tester,
+  ) async {
+    final api = _NoticeAlbum();
+    final requests = ValueNotifier(0);
+    await tester.pumpWidget(
+      MaterialApp(home: NoticesScreen(api, refreshRequests: requests)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('パパさんがアルバムに参加しました'), findsOneWidget);
+
+    api.actor = 'ママ';
+    requests.value++;
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('ママさんがアルバムに参加しました'), findsOneWidget);
+    expect(find.text('パパさんがアルバムに参加しました'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    requests.dispose();
+  });
+
+  testWidgets(
+    'automatic refresh coalesces requests and keeps the visible feed',
+    (tester) async {
+      final api = _RefreshingAlbum();
+      final requests = ValueNotifier(0);
+      await tester.pumpWidget(
+        MaterialApp(home: AlbumScreen(api, refreshRequests: requests)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('12月1日'), findsOneWidget);
+
+      final failed = api.response = Completer<AlbumRow>();
+      requests.value++;
+      await tester.pump(const Duration(milliseconds: 100));
+      requests.value++;
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(api.requests, 2);
+      expect(find.text('12月1日'), findsOneWidget);
+      failed.completeError(StateError('offline'));
+      await tester.pumpAndSettle();
+      expect(find.text('12月1日'), findsOneWidget);
+
+      final success = api.response = Completer<AlbumRow>();
+      requests.value++;
+      await tester.pump(const Duration(milliseconds: 300));
+      success.complete({
+        'posts': [_PagedAlbum.photoPost(1), _PagedAlbum.photoPost(2)],
+        'next': '',
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('12月2日'), findsOneWidget);
+      expect(api.requests, 3);
+
+      await tester.pumpWidget(const SizedBox());
+      requests.dispose();
+    },
+  );
+
   test('age uses completed calendar months, including the end of February', () {
     expect(ageAt('2024-01-31', '2024-02-28'), '0か月');
     expect(ageAt('2024-01-31', '2024-02-29'), '1か月');
