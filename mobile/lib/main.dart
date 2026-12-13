@@ -1,11 +1,14 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'app/config.dart';
 import 'app/theme.dart';
 import 'features/family/album_entry.dart';
+
+const _japaneseLocale = Locale('ja', 'JP');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -39,6 +42,9 @@ class SetupMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
     theme: familyTheme(),
+    locale: _japaneseLocale,
+    supportedLocales: const [_japaneseLocale],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     home: Scaffold(
       body: Center(
         child: Padding(padding: const EdgeInsets.all(24), child: Text(message)),
@@ -73,6 +79,9 @@ class FamilyApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
     title: 'すくすく',
     theme: familyTheme(),
+    locale: _japaneseLocale,
+    supportedLocales: const [_japaneseLocale],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     routerConfig: ref.watch(routerProvider(config)),
   );
 }

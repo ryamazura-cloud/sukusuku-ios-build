@@ -5,31 +5,30 @@ import { HttpError } from '../src/domain.ts'
 import { FamilyContent } from '../src/family_content.ts'
 import { userKey } from '../src/firestore.ts'
 
-test('notices remain newest first when descending document listing fails', async () => {
+test('notices remain newest first when Firestore rejects descending reads', async () => {
   const root = 'projects/fixture/databases/(default)/documents'
   const actor = { family: 'family', uid: 'owner' }
   const member = root + '/families/family/members/' + userKey(actor.uid)
   const docs = Array.from({ length: 25 }, (_, index) => {
-    const actor = String(25 - index).padStart(2, '0')
+    const actor = String(index + 1).padStart(2, '0')
     return { name: member + '/notices/' + actor, fields: {
       kind: { stringValue: 'join' }, actor: { stringValue: actor },
+      at: { stringValue: '2026-12-01T00:00:00Z' },
     } }
   })
-  const db = new FamilyContent('fixture', { token: async () => 'oauth' }, async (request, init) => {
+  const db = new FamilyContent('fixture', { token: async () => 'oauth' }, async request => {
     const url = new URL(String(request))
     const path = url.pathname.slice('/v1/'.length)
     if (path === member + '/notices') {
-      assert.equal(url.searchParams.get('orderBy'), '__name__ desc')
-      return Response.json({ error: { status: 'FAILED_PRECONDITION' } }, { status: 400 })
-    }
-    if (path === member + ':runQuery') {
-      const { structuredQuery } = JSON.parse(String(init?.body))
-      assert.deepEqual(structuredQuery.from, [{ collectionId: 'notices' }])
-      assert.deepEqual(structuredQuery.orderBy, [{ field: { fieldPath: '__name__' }, direction: 'DESCENDING' }])
-      const after = structuredQuery.startAt?.values[0].referenceValue
-      if (after) assert.equal(structuredQuery.startAt.before, false)
-      const remaining = docs.filter(doc => !after || doc.name < after)
-      return Response.json(remaining.slice(0, structuredQuery.limit).map(document => ({ document })))
+      if (url.searchParams.get('orderBy') === '__name__ desc') {
+        return Response.json({ error: { status: 'FAILED_PRECONDITION' } }, { status: 400 })
+      }
+      assert.equal(url.searchParams.get('orderBy'), '__name__ asc')
+      if (url.searchParams.get('pageToken') === 'remainder') {
+        return Response.json({ documents: docs.slice(10) })
+      }
+      assert.equal(url.searchParams.get('pageToken'), null)
+      return Response.json({ documents: docs.slice(0, 10), nextPageToken: 'remainder' })
     }
     if (path === member) return Response.json({ fields: {
       role: { stringValue: 'admin' }, active: { booleanValue: true },
